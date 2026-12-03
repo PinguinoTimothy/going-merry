@@ -18,6 +18,8 @@ pub enum Estado {
     Pausada,
     /// Todos los bytes están en el archivo parcial. Pendiente de verificación (Fase 6).
     Descargada,
+    /// El juego está extraído en la carpeta de instalación. El archivo descargado ya se ha borrado.
+    Instalada,
     Fallida,
     Cancelada,
 }

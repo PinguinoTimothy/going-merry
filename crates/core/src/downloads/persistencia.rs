@@ -230,6 +230,7 @@ fn estado_a_texto(estado: Estado) -> &'static str {
         Estado::Descargando => "descargando",
         Estado::Pausada => "pausada",
         Estado::Descargada => "descargada",
+        Estado::Instalada => "instalada",
         Estado::Fallida => "fallida",
         Estado::Cancelada => "cancelada",
     }
@@ -241,6 +242,7 @@ fn texto_a_estado(texto: &str) -> Result<Estado, ErrorPersistencia> {
         "descargando" => Ok(Estado::Descargando),
         "pausada" => Ok(Estado::Pausada),
         "descargada" => Ok(Estado::Descargada),
+        "instalada" => Ok(Estado::Instalada),
         "fallida" => Ok(Estado::Fallida),
         "cancelada" => Ok(Estado::Cancelada),
         otro => Err(ErrorPersistencia::DatoNoValido(format!(
@@ -314,6 +316,7 @@ mod tests {
             Estado::Descargando,
             Estado::Pausada,
             Estado::Descargada,
+            Estado::Instalada,
             Estado::Fallida,
             Estado::Cancelada,
         ] {

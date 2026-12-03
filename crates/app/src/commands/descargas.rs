@@ -40,6 +40,7 @@ fn nombre_estado(estado: Estado) -> &'static str {
         Estado::Descargando => "running",
         Estado::Pausada => "paused",
         Estado::Descargada => "downloaded",
+        Estado::Instalada => "installed",
         Estado::Fallida => "failed",
         Estado::Cancelada => "cancelled",
     }
@@ -255,6 +256,7 @@ mod tests {
         assert_eq!(nombre_estado(Estado::Descargando), "running");
         assert_eq!(nombre_estado(Estado::Pausada), "paused");
         assert_eq!(nombre_estado(Estado::Descargada), "downloaded");
+        assert_eq!(nombre_estado(Estado::Instalada), "installed");
         assert_eq!(nombre_estado(Estado::Fallida), "failed");
         assert_eq!(nombre_estado(Estado::Cancelada), "cancelled");
     }
