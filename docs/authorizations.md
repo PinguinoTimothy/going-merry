@@ -110,8 +110,12 @@ el equipo no esté conectado, la última revocación aplicada sigue vigente.
 Estas decisiones no están tomadas. Mientras no se resuelvan, la interfaz no
 ofrece la opción correspondiente y lo indica en pantalla.
 
-- **Carpeta de instalación.** Decidido: el usuario puede elegir la carpeta en
-  los ajustes de la aplicación. Pendiente: qué carpeta se usa por defecto antes
-  de que el usuario elija otra, y cómo se comprueba el permiso de escritura
-  sobre la carpeta elegida. Hasta cerrar estos dos puntos, la ficha y los
-  ajustes no muestran ningún campo editable.
+- **Carpeta de instalación.** Decidido:
+  - El usuario puede elegir la carpeta en los ajustes de la aplicación.
+  - Carpeta por defecto: `%LOCALAPPDATA%\going-merry\games`.
+  - Antes de aceptar una carpeta, la aplicación la crea si falta y comprueba
+    que se puede escribir en ella. Si no se puede, no la guarda y muestra el
+    motivo.
+
+  Hasta que estos puntos estén implementados, la ficha y los ajustes no
+  muestran ningún campo editable.
