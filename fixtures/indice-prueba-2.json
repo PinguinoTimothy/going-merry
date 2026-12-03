@@ -1,0 +1,193 @@
+{
+  "format": 1,
+  "sequence": 2,
+  "signed_at": "2026-12-02T09:00:00+01:00",
+  "sources": [
+    {
+      "id": "brasa-servidor",
+      "name": "Servidor de distribución de Brasa Juegos",
+      "publisher": "Brasa Juegos",
+      "protocols": ["http", "torrent"],
+      "allowed_domains": ["descargas.brasa.example", "tracker.brasa.example"],
+      "status": "active",
+      "agreement_ref": "ACU-BRASA-2025-07",
+      "revoked_reason": null
+    },
+    {
+      "id": "mareas-repo",
+      "name": "Repositorio de Mareas Libres",
+      "publisher": "Mareas Libres",
+      "protocols": ["http"],
+      "allowed_domains": ["repo.mareas.example"],
+      "status": "active",
+      "agreement_ref": "FREE-2024-014",
+      "revoked_reason": null
+    },
+    {
+      "id": "nebula-tienda",
+      "name": "Tienda oficial de Estudio Nébula",
+      "publisher": "Estudio Nébula",
+      "protocols": ["http"],
+      "allowed_domains": ["cdn.nebula.example"],
+      "status": "revoked",
+      "agreement_ref": "PROPIO-2025-001",
+      "revoked_reason": "El titular retira su distribución."
+    }
+  ],
+  "games": [
+    {
+      "slug": "ember-chess",
+      "title": "Ember Chess",
+      "publisher": "Brasa Juegos",
+      "version": "3.2.0",
+      "size_bytes": 856084480,
+      "release_date": "2025-11-05",
+      "description": "Ajedrez con modos de torneo y un motor de análisis local.",
+      "genres": ["Estrategia", "Mesa"],
+      "tags": ["multijugador local", "ajedrez", "torneos"],
+      "platforms": ["linux"],
+      "license": "publisher_agreement",
+      "requirements": {
+        "minimum": "2 GB RAM, 1 GB libre.",
+        "recommended": "4 GB RAM."
+      },
+      "artifacts": [
+        {
+          "source_id": "brasa-servidor",
+          "platform": "linux",
+          "file_name": "ember-chess-3.2.0-linux.tar.gz",
+          "size_bytes": 856084480,
+          "sha256": "7e7210c22d7956fdf16341bcfc7aa6e987f1f4140f646306c7e2282885dbb9e8",
+          "download_url": "https://descargas.brasa.example/ember-chess-3.2.0-linux.tar.gz",
+          "torrent": {
+            "file_sha256": "227178e2a3b0a630f45c429cff1cfab7373785502c89dae9745c0f5da5aaf048",
+            "infohash": "2982dd75416f50a54b23a368eeaab2ca9bbda847",
+            "trackers": ["https://tracker.brasa.example/announce"]
+          }
+        }
+      ]
+    },
+    {
+      "slug": "pixel-harbor",
+      "title": "Pixel Harbor",
+      "publisher": "Mareas Libres",
+      "version": "2.0.3",
+      "size_bytes": 412316860,
+      "release_date": "2024-03-02",
+      "description": "Gestiona un puerto pixelado durante cuatro estaciones.",
+      "genres": ["Simulación", "Estrategia"],
+      "tags": ["pixel art", "relajado", "un jugador"],
+      "platforms": ["linux"],
+      "license": "freeware",
+      "requirements": {
+        "minimum": "2 GB RAM.",
+        "recommended": "4 GB RAM."
+      },
+      "artifacts": [
+        {
+          "source_id": "mareas-repo",
+          "platform": "linux",
+          "file_name": "pixel-harbor-2.0.3-linux.tar.gz",
+          "size_bytes": 412316860,
+          "sha256": "9e840ef98b156c9dffbcd8cb0ec82a50f6e1b317614dcb077dec79cee0d96714",
+          "download_url": "https://repo.mareas.example/pixel-harbor-2.0.3-linux.tar.gz",
+          "torrent": null
+        }
+      ]
+    },
+    {
+      "slug": "orbital-drift",
+      "title": "Orbital Drift",
+      "publisher": "Estudio Nébula",
+      "version": "1.4.0",
+      "size_bytes": 1288490188,
+      "release_date": "2025-09-14",
+      "description": "Pilota una nave ligera entre asteroides que derivan en órbitas cambiantes.",
+      "genres": ["Acción", "Arcade"],
+      "tags": ["un jugador", "gravedad", "retro"],
+      "platforms": ["linux"],
+      "license": "own_title",
+      "requirements": {
+        "minimum": "CPU de 2 núcleos, 4 GB RAM.",
+        "recommended": "CPU de 4 núcleos, 8 GB RAM."
+      },
+      "artifacts": [
+        {
+          "source_id": "nebula-tienda",
+          "platform": "linux",
+          "file_name": "orbital-drift-1.4.0-linux.tar.gz",
+          "size_bytes": 1288490188,
+          "sha256": "3d0d2e50c2715824c4b981f0cd82471f7f2b6c12fceb5ace08f48caa0b772346",
+          "download_url": "https://cdn.nebula.example/orbital-drift-1.4.0-linux.tar.gz",
+          "torrent": null
+        }
+      ]
+    },
+    {
+      "slug": "rail-sim-classic",
+      "title": "Rail Sim Classic",
+      "publisher": "Vías Antiguas",
+      "version": "1.0.0",
+      "size_bytes": 98566144,
+      "release_date": "2019-06-12",
+      "description": "Simulador de trazado ferroviario de la primera generación.",
+      "genres": ["Simulación"],
+      "tags": ["retro"],
+      "platforms": ["windows"],
+      "license": "freeware",
+      "requirements": {
+        "minimum": "1 GB RAM.",
+        "recommended": "2 GB RAM."
+      },
+      "artifacts": [
+        {
+          "source_id": "mareas-repo",
+          "platform": "windows",
+          "file_name": "rail-sim-classic-1.0.0-windows.zip",
+          "size_bytes": 98566144,
+          "sha256": "899c703544b1cb3e743d9faeae789207c6a8a7ddcc930dd04186de11a8d5d4e8",
+          "download_url": "https://repo.mareas.example/rail-sim-classic-1.0.0-windows.zip",
+          "torrent": null
+        }
+      ]
+    }
+  ],
+  "authorizations": [
+    {
+      "game_slug": "ember-chess",
+      "source_id": "brasa-servidor",
+      "status": "active",
+      "evidence_url": "https://evidencia.example/acuerdos/brasa-2025-07.pdf",
+      "evidence_hash": "8fad7a8e89d4f06f36b126a28a7d929bfd50f250f45758d295f06ea8adb4e296",
+      "granted_at": "2025-11-05T00:00:00+01:00",
+      "revoked_reason": null
+    },
+    {
+      "game_slug": "pixel-harbor",
+      "source_id": "mareas-repo",
+      "status": "active",
+      "evidence_url": "https://evidencia.example/licencias/mareas-2024-014.pdf",
+      "evidence_hash": "46bb6a4256b83ac8580251f64a242ae2452131aa118f0ed7e2b732baa422c69b",
+      "granted_at": "2024-03-02T00:00:00+01:00",
+      "revoked_reason": null
+    },
+    {
+      "game_slug": "orbital-drift",
+      "source_id": "nebula-tienda",
+      "status": "revoked",
+      "evidence_url": "https://evidencia.example/propios/nebula-2025-001.pdf",
+      "evidence_hash": "228b5f68b3be193c1ab82c2723fa20328afeb17febae88a9a985202b67987cae",
+      "granted_at": "2025-09-14T00:00:00+02:00",
+      "revoked_reason": "El titular retira su distribución."
+    },
+    {
+      "game_slug": "rail-sim-classic",
+      "source_id": "mareas-repo",
+      "status": "revoked",
+      "evidence_url": "https://evidencia.example/licencias/vias-2019-044.pdf",
+      "evidence_hash": "f48922023bc81de54c1fd7bb59db20ac100c7ba073e0703d303b4eb9d030f278",
+      "granted_at": "2019-06-12T00:00:00+02:00",
+      "revoked_reason": "El titular revocó la autorización de distribución."
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+# Procedimiento de autorización de fuentes y juegos
+
+Este documento describe cómo se da de alta, se mantiene y se revoca una
+autorización de distribución. Describe el comportamiento del producto y del
+proceso; el código lo implementa en `crates/core` y `crates/catalog-tools`.
+
+## 1. Quién decide
+
+- **Alta de una fuente y de una autorización:** lo aprueba el administrador
+  de la app, después de revisar la evidencia. No existe un panel de
+  administración dentro del launcher.
+- **Firma del índice:** la hace el administrador con `catalog-tools`, fuera
+  de la app y, en lo posible, en un equipo que no sea el de uso diario.
+- **Clave de firma:** solo el administrador la custodia. Nunca se guarda en
+  el repositorio, en CI ni en la aplicación.
+
+## 2. Qué se necesita para dar de alta una fuente
+
+Una fuente es una entidad que distribuye archivos de uno o varios juegos
+con permiso del titular. Para darla de alta:
+
+1. **Identidad del titular:** editor o autor, con un contacto verificable.
+2. **Acuerdo o licencia:** referencia del documento (`agreement_ref`) y
+   una URL de evidencia por autorización (`evidence_url`), con su SHA-256
+   (`evidence_hash`).
+3. **Dominios de distribución:** lista explícita (`allowed_domains`). El
+   launcher no descargará de ningún host que no esté en esa lista, ni
+   siquiera tras una redirección.
+4. **Protocolos permitidos:** `http`, `torrent` o ambos. Solo se usa el
+   protocolo que la fuente declara.
+
+## 3. Qué se necesita para autorizar un juego
+
+Cada autorización relaciona un juego con una fuente:
+
+- `game_slug` y `source_id`.
+- `status`: `active` o `revoked`.
+- `evidence_url` (HTTPS) y `evidence_hash` (SHA-256 del documento).
+- `granted_at`.
+
+Cada archivo descargable debe tener una autorización activa o revocada
+para su fuente. Un archivo sin autorización no pasa la validación del índice.
+
+### Archivos BitTorrent
+
+Cuando la fuente publica un `.torrent`:
+
+- El índice incluye el SHA-256 del fichero `.torrent` (`file_sha256`), el
+  infohash y la lista de trackers. El launcher verifica el `.torrent` contra
+  ese hash antes de usarlo.
+- Solo se usan los trackers declarados en el índice firmado. Los magnet
+  links que añadan trackers se rechazan.
+- DHT y PEX están permitidos, según la decisión del administrador.
+- **La subida está desactivada.** El launcher descarga, pero no sirve piezas
+  a otros pares. Esto evita que la app redistribuya contenido.
+- La interfaz advierte de que la IP es visible para trackers y pares.
+
+## 4. Verificación de integridad
+
+- El índice se firma con Ed25519. La app solo confía en las claves públicas
+  embebidas. El sobre indica qué clave se usó, pero no puede añadir claves.
+- Cada archivo descargado se verifica con su SHA-256 publicado en el índice.
+  Si no coincide, se descarta y se registra un error.
+- Un índice con secuencia menor que la aplicada se rechaza (anti-rollback).
+  Un índice con la misma secuencia y contenido distinto también se rechaza.
+
+## 5. Revocación
+
+La revocación se publica como un índice nuevo con más secuencia. Al aplicarse:
+
+| Elemento | Comportamiento |
+|---|---|
+| Fuente revocada | Se bloquean todas sus descargas nuevas y actualizaciones. |
+| Autorización revocada | El juego deja de estar listado si no le queda ninguna autorización activa. |
+| Descargas en curso de esa fuente | Se detienen. Los datos parciales se conservan hasta que el usuario decida. No se borran automáticamente. |
+| Copia instalada | Se conserva. El juego aparece en la biblioteca con un aviso de retirada. |
+| Actualizaciones de un juego revocado | Bloqueadas. |
+
+**Ninguna revocación borra archivos instalados en el equipo del usuario.**
+La decisión de desinstalar corresponde siempre al usuario. Esto debe quedar
+reflejado en los términos de uso.
+
+La revocación se aplica en la misma transacción en memoria que el índice
+nuevo. No hay estados intermedios, y no hace falta reiniciar la aplicación.
+El launcher comprueba el índice al arrancar y de forma periódica. Mientras
+el equipo no esté conectado, la última revocación aplicada sigue vigente.
+
+## 6. Checklist de alta
+
+- [ ] Identidad del titular verificada.
+- [ ] Acuerdo o licencia revisado y referencia asignada.
+- [ ] Evidencia en HTTPS, con SHA-256 registrado.
+- [ ] Dominios de distribución declarados y accesibles solo por HTTPS.
+- [ ] Trackers declarados, si hay torrent.
+- [ ] Índice validado con `catalog-tools validar`.
+- [ ] Índice firmado con `catalog-tools firmar`.
+- [ ] Sobre firmado publicado y comprobado con la clave pública embebida.
+
+## 7. Checklist de revocación
+
+- [ ] Motivo registrado en `revoked_reason`.
+- [ ] Índice nuevo con más secuencia que el publicado.
+- [ ] Fuente o autorización marcada como `revoked`.
+- [ ] Índice validado y firmado.
+- [ ] Publicado en el servidor del catálogo.
+- [ ] Comprobado en un cliente que la retirada se aplica sin reiniciar.
+
+## 8. Decisiones de producto pendientes
+
+Estas decisiones no están tomadas. Mientras no se resuelvan, la interfaz no
+ofrece la opción correspondiente y lo indica en pantalla.
+
+- **Carpeta de instalación.** La descarga se guarda en la carpeta de datos de
+  la aplicación. Falta decidir si el usuario puede elegir otra carpeta, qué
+  carpeta se usa por defecto y cómo se comprueba el permiso de escritura.
+  Esta decisión llega con la instalación (fase 6). Hasta entonces, la ficha y
+  los ajustes no muestran ningún campo editable.

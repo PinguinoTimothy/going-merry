@@ -1,0 +1,573 @@
+//! Gestor de descargas: une la cola, las autorizaciones y el transporte HTTP.
+//!
+//! Es la única puerta por la que la aplicación inicia, pausa, reanuda o
+//! cancela descargas. Cada arranque, reanudación o reintento vuelve a comprobar
+//! la autorización del juego: una fuente revocada no inicia ni reanuda nada.
+//! Los datos parciales de una descarga detenida por revocación se conservan.
+//!
+//! No depende de Tauri: la aplicación recibe los cambios mediante un callback.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use thiserror::Error;
+
+use crate::authorization::{Decision, Denegacion};
+use crate::catalog::Catalogo;
+use crate::downloads::cola::{self, Cola, Descarga, ErrorCola, ErrorEncolado, Estado};
+use crate::downloads::http::{self, Control, ErrorHttp, Interrupcion, Politica, Resultado};
+use crate::downloads::persistencia::{Almacen, ErrorPersistencia};
+use crate::downloads::verificacion;
+
+/// Descargas simultáneas por defecto. La aplicación lo sustituye por el ajuste del usuario.
+pub const SIMULTANEAS_POR_DEFECTO: usize = 2;
+
+/// Intervalo mínimo entre avisos de progreso de una misma descarga.
+const INTERVALO_AVISO: Duration = Duration::from_millis(250);
+
+const EXTENSION_PARCIAL: &str = "parcial";
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorGestor {
+    #[error("todavía no hay carpeta de descargas configurada")]
+    SinDirectorio,
+    #[error("«{0}» no tiene un archivo descargable por HTTP de una fuente autorizada")]
+    SinArchivoDescargable(String),
+    #[error("ya hay una descarga de «{0}». Gestiónala desde la lista de descargas")]
+    Duplicada(String),
+    #[error("el identificador «{0}» no puede usarse como nombre de archivo")]
+    NombreInvalido(String),
+    #[error("la descarga {0} todavía se está deteniendo; vuelve a intentarlo en unos segundos")]
+    EnDetencion(u64),
+    #[error(transparent)]
+    Cola(#[from] ErrorCola),
+    #[error(transparent)]
+    Encolado(#[from] ErrorEncolado),
+}
+
+/// Datos que la transferencia necesita para empezar.
+#[derive(Debug)]
+pub struct Arranque {
+    pub id: u64,
+    pub url: String,
+    pub parcial: PathBuf,
+    pub politica: Politica,
+    /// SHA-256 publicado en el índice firmado para este archivo.
+    pub sha256: String,
+    pub etag: Option<String>,
+    pub control: Arc<Control>,
+}
+
+/// Cambio de una descarga, para que la aplicación lo muestre.
+#[derive(Debug, Clone)]
+pub struct Evento {
+    pub descarga: Descarga,
+    /// Bytes por segundo desde el aviso anterior. 0 cuando no se puede medir.
+    pub velocidad_bytes_s: u64,
+}
+
+pub type Notificador = Arc<dyn Fn(Evento) + Send + Sync>;
+
+#[derive(Debug)]
+struct Registro {
+    politica: Politica,
+    sha256: String,
+    control: Option<Arc<Control>>,
+}
+
+#[derive(Debug)]
+pub struct Gestor {
+    cola: Cola,
+    directorio: Option<PathBuf>,
+    registros: HashMap<u64, Registro>,
+}
+
+impl Gestor {
+    pub fn nuevo(simultaneas: usize) -> Result<Self, ErrorCola> {
+        Ok(Self {
+            cola: Cola::nueva(simultaneas)?,
+            directorio: None,
+            registros: HashMap::new(),
+        })
+    }
+
+    /// Reconstruye el gestor desde lo guardado. No arranca nada: las descargas en cola
+    /// vuelven a comprobar su autorización antes de empezar (ver `arrancables`).
+    pub fn restaurar(almacen: &Almacen, simultaneas: usize) -> Result<Self, ErrorPersistencia> {
+        let mut guardado = almacen.cargar()?;
+        for descarga in &mut guardado.descargas {
+            if matches!(
+                descarga.estado,
+                Estado::EnCola | Estado::Descargando | Estado::Pausada
+            ) {
+                // La reanudación continúa desde el tamaño real del archivo parcial.
+                descarga.bytes_hechos = std::fs::metadata(&descarga.parcial)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+            }
+        }
+        let cola = Cola::restaurar(guardado.descargas, guardado.siguiente_id, simultaneas)
+            .map_err(|e| ErrorPersistencia::DatoNoValido(e.to_string()))?;
+        Ok(Self {
+            cola,
+            directorio: None,
+            registros: HashMap::new(),
+        })
+    }
+
+    /// Guarda la cola. Los bytes se guardan con el último cambio de estado; al
+    /// restaurar se recalculan desde el archivo parcial.
+    pub fn persistir(&self, almacen: &mut Almacen) -> Result<(), ErrorPersistencia> {
+        almacen.guardar(self.cola.descargas(), self.cola.siguiente_id())
+    }
+
+    /// Carpeta donde se guardan los archivos parciales.
+    pub fn establecer_directorio(&mut self, directorio: PathBuf) {
+        self.directorio = Some(directorio);
+    }
+
+    pub fn descargas(&self) -> &[Descarga] {
+        self.cola.descargas()
+    }
+
+    pub fn get(&self, id: u64) -> Option<&Descarga> {
+        self.cola.get(id)
+    }
+
+    /// Copia del estado actual de una descarga, para notificarla fuera del bloqueo.
+    pub fn instantanea(&self, id: u64) -> Option<Descarga> {
+        self.cola.get(id).cloned()
+    }
+
+    /// Encola la descarga de un juego autorizado. Solo un archivo HTTP de una
+    /// fuente vigente puede entrar en la cola.
+    pub fn encolar(&mut self, catalogo: &Catalogo, slug: &str) -> Result<u64, ErrorGestor> {
+        let directorio = self.directorio.clone().ok_or(ErrorGestor::SinDirectorio)?;
+        let parcial = ruta_parcial(&directorio, slug)?;
+
+        let ocupado = self
+            .cola
+            .descargas()
+            .iter()
+            .any(|d| d.slug == slug && d.estado != Estado::Cancelada);
+        if ocupado {
+            return Err(ErrorGestor::Duplicada(slug.to_owned()));
+        }
+
+        let (fuente, url, politica, sha256) = elegir_archivo(catalogo, slug)?;
+        let id = cola::encolar_autorizado(&mut self.cola, catalogo, slug, &fuente, &url, parcial)?;
+        self.registros.insert(
+            id,
+            Registro {
+                politica,
+                sha256,
+                control: None,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Pausa una descarga. Si la transferencia está en curso, se detiene en el siguiente trozo.
+    pub fn pausar(&mut self, id: u64) -> Result<(), ErrorGestor> {
+        self.cola.pausar(id)?;
+        if let Some(control) = self.control(id) {
+            control.pedir_pausa();
+        }
+        Ok(())
+    }
+
+    pub fn reanudar(&mut self, catalogo: &Catalogo, id: u64) -> Result<(), ErrorGestor> {
+        let (slug, fuente) = self.preparar(id, &[Estado::Pausada], "reanudar")?;
+        autorizar(catalogo, &slug, &fuente)?;
+        self.cola.reanudar(id)?;
+        Ok(())
+    }
+
+    /// Cancela una descarga. Sus bytes parciales se borran.
+    pub fn cancelar(&mut self, id: u64) -> Result<(), ErrorGestor> {
+        self.cola.cancelar(id)?;
+        match self.control(id) {
+            // La transferencia en curso borra el parcial al terminar.
+            Some(control) => control.cancelar(),
+            None => {
+                let parcial = self.cola.get(id).map(|d| d.parcial.clone());
+                if let Some(parcial) = parcial {
+                    borrar_parcial(&parcial);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn reintentar(&mut self, catalogo: &Catalogo, id: u64) -> Result<(), ErrorGestor> {
+        let (slug, fuente) =
+            self.preparar(id, &[Estado::Fallida, Estado::Cancelada], "reintentar")?;
+        autorizar(catalogo, &slug, &fuente)?;
+        self.cola.reintentar(id)?;
+        Ok(())
+    }
+
+    /// Arranca las descargas en cola que caben en el límite de simultáneas.
+    /// Una descarga cuya autorización ya no es válida queda pausada con su motivo.
+    pub fn arrancables(&mut self, catalogo: &Catalogo) -> Vec<Arranque> {
+        let mut arranques = Vec::new();
+        while let Some(id) = self.cola.proximas().first().copied() {
+            let Some(descarga) = self.cola.get(id) else {
+                break;
+            };
+            let slug = descarga.slug.clone();
+            let fuente = descarga.fuente.clone();
+            let url = descarga.url.clone();
+
+            if let Err(error) = autorizar(catalogo, &slug, &fuente) {
+                // Sin transferencia en curso: se detiene y conserva los bytes.
+                if self
+                    .cola
+                    .detener_con_motivo(id, &error.to_string())
+                    .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+
+            let (politica, sha256) = match self
+                .registros
+                .get(&id)
+                .map(|r| (r.politica.clone(), r.sha256.clone()))
+            {
+                Some(par) => par,
+                // Tras reiniciar no hay registro: se recupera del catálogo, pero solo si
+                // el archivo que publica el catálogo es el mismo que guardó la descarga.
+                None => match elegir_archivo(catalogo, &slug) {
+                    Ok((_, url_catalogo, politica, sha256)) if url_catalogo == url => {
+                        self.registros.insert(
+                            id,
+                            Registro {
+                                politica: politica.clone(),
+                                sha256: sha256.clone(),
+                                control: None,
+                            },
+                        );
+                        (politica, sha256)
+                    }
+                    _ => {
+                        if self
+                            .cola
+                            .detener_con_motivo(id, "falta la configuración de la fuente")
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                },
+            };
+
+            if self.cola.iniciar(id).is_err() {
+                break;
+            }
+            let Some(descarga) = self.cola.get(id) else {
+                break;
+            };
+            let control = Arc::new(Control::nuevo());
+            let arranque = Arranque {
+                id,
+                url: descarga.url.clone(),
+                parcial: descarga.parcial.clone(),
+                politica,
+                sha256,
+                etag: descarga.etag.clone(),
+                control: Arc::clone(&control),
+            };
+            if let Some(registro) = self.registros.get_mut(&id) {
+                registro.control = Some(control);
+            }
+            arranques.push(arranque);
+        }
+        arranques
+    }
+
+    /// Registra el avance de una transferencia en curso.
+    pub fn progreso(&mut self, id: u64, bytes: u64, total: Option<u64>) {
+        let _ = self.cola.actualizar_progreso(id, bytes, total);
+    }
+
+    /// Registra cómo terminó una transferencia y libera su hueco.
+    pub fn finalizar(&mut self, id: u64, resultado: Result<Resultado, ErrorHttp>) {
+        let Some(descarga) = self.cola.get(id) else {
+            return;
+        };
+        let estado = descarga.estado;
+        let parcial = descarga.parcial.clone();
+        if let Some(registro) = self.registros.get_mut(&id) {
+            registro.control = None;
+        }
+
+        match resultado {
+            Ok(Resultado::Completa { bytes, etag }) => {
+                self.registrar(id, bytes, etag);
+                if estado == Estado::Cancelada {
+                    borrar_parcial(&parcial);
+                } else {
+                    let _ = self.cola.completar(id);
+                }
+            }
+            Ok(Resultado::Interrumpida {
+                bytes,
+                motivo: Interrupcion::Pausa,
+                etag,
+            }) => {
+                self.registrar(id, bytes, etag);
+                if estado == Estado::Cancelada {
+                    borrar_parcial(&parcial);
+                }
+            }
+            Ok(Resultado::Interrumpida {
+                motivo: Interrupcion::Cancelacion,
+                ..
+            }) => borrar_parcial(&parcial),
+            Err(error) => {
+                // Los bytes que cuentan son los que hay en disco, también tras un error.
+                let _ = self
+                    .cola
+                    .actualizar_progreso(id, bytes_en_disco(&parcial), None);
+                match estado {
+                    Estado::Descargando => {
+                        let _ = self.cola.fallar(id, &error.to_string());
+                    }
+                    Estado::Cancelada => borrar_parcial(&parcial),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn registrar(&mut self, id: u64, bytes: u64, etag: Option<String>) {
+        let _ = self.cola.actualizar_progreso(id, bytes, None);
+        let _ = self.cola.guardar_etag(id, etag);
+    }
+
+    fn control(&self, id: u64) -> Option<Arc<Control>> {
+        self.registros.get(&id)?.control.clone()
+    }
+
+    /// Hay una transferencia en curso que aún no ha terminado de detenerse.
+    fn en_detencion_o_curso(&self, id: u64) -> bool {
+        self.registros.get(&id).is_some_and(|r| r.control.is_some())
+    }
+
+    /// Valida el estado y devuelve el juego y la fuente, sin modificar nada.
+    fn preparar(
+        &self,
+        id: u64,
+        permitidos: &[Estado],
+        accion: &'static str,
+    ) -> Result<(String, String), ErrorGestor> {
+        let descarga = self.cola.get(id).ok_or(ErrorCola::NoExiste(id))?;
+        if !permitidos.contains(&descarga.estado) {
+            return Err(ErrorCola::Transicion {
+                id,
+                estado: descarga.estado,
+                accion,
+            }
+            .into());
+        }
+        if self.en_detencion_o_curso(id) {
+            return Err(ErrorGestor::EnDetencion(id));
+        }
+        Ok((descarga.slug.clone(), descarga.fuente.clone()))
+    }
+}
+
+/// Bloquea el gestor. Si un hilo anterior falló con el bloqueo tomado, el estado
+/// se conserva tal cual y la aplicación sigue funcionando.
+pub fn bloquear(gestor: &Mutex<Gestor>) -> MutexGuard<'_, Gestor> {
+    gestor.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ejecuta una transferencia hasta que termina, se pausa o se cancela, y registra su resultado.
+pub async fn ejecutar(gestor: Arc<Mutex<Gestor>>, arranque: Arranque, notificar: Notificador) {
+    let Arranque {
+        id,
+        url,
+        parcial,
+        politica,
+        sha256,
+        etag,
+        control,
+    } = arranque;
+
+    let resultado = match http::cliente(&politica) {
+        Err(error) => Err(error),
+        Ok(cliente) => {
+            let mut medidor = Medidor::nuevo(bytes_en_disco(&parcial));
+            http::descargar(
+                &cliente,
+                &url,
+                &parcial,
+                &politica,
+                etag,
+                &control,
+                |bytes, total| {
+                    let (instantanea, velocidad) = {
+                        let mut g = bloquear(&gestor);
+                        g.progreso(id, bytes, total);
+                        (g.instantanea(id), medidor.avanzar(bytes))
+                    };
+                    if let (Some(descarga), Some(velocidad)) = (instantanea, velocidad) {
+                        notificar(Evento {
+                            descarga,
+                            velocidad_bytes_s: velocidad,
+                        });
+                    }
+                },
+            )
+            .await
+        }
+    };
+    let resultado = verificar_si_completa(resultado, &parcial, &sha256).await;
+
+    let instantanea = {
+        let mut g = bloquear(&gestor);
+        g.finalizar(id, resultado);
+        g.instantanea(id)
+    };
+    if let Some(descarga) = instantanea {
+        notificar(Evento {
+            descarga,
+            velocidad_bytes_s: 0,
+        });
+    }
+}
+
+/// Si la transferencia terminó completa, comprueba su SHA-256. Un archivo que no
+/// coincide se borra: reanudarlo no serviría, así que el siguiente intento empieza de cero.
+async fn verificar_si_completa(
+    resultado: Result<Resultado, ErrorHttp>,
+    parcial: &Path,
+    sha256: &str,
+) -> Result<Resultado, ErrorHttp> {
+    let (bytes, etag) = match resultado {
+        Ok(Resultado::Completa { bytes, etag }) => (bytes, etag),
+        otro => return otro,
+    };
+    let ruta = parcial.to_path_buf();
+    let esperado = sha256.to_owned();
+    let comprobacion =
+        tokio::task::spawn_blocking(move || verificacion::comprobar_sha256(&ruta, &esperado))
+            .await
+            .map_err(|error| ErrorHttp::Escritura(format!("la verificación se interrumpió: {error}")))?;
+    match comprobacion {
+        Ok(()) => Ok(Resultado::Completa { bytes, etag }),
+        Err(verificacion::ErrorVerificacion::NoCoincide) => {
+            borrar_parcial(parcial);
+            Err(ErrorHttp::HashNoCoincide)
+        }
+        Err(verificacion::ErrorVerificacion::Lectura(motivo)) => Err(ErrorHttp::Escritura(motivo)),
+    }
+}
+
+/// Mide la velocidad entre avisos, sin avisar más de una vez por intervalo.
+struct Medidor {
+    instante: Instant,
+    bytes: u64,
+}
+
+impl Medidor {
+    fn nuevo(bytes: u64) -> Self {
+        Self {
+            instante: Instant::now(),
+            bytes,
+        }
+    }
+
+    /// Devuelve la velocidad si ya toca avisar; si no, None.
+    fn avanzar(&mut self, bytes: u64) -> Option<u64> {
+        let ahora = Instant::now();
+        let transcurrido = ahora.duration_since(self.instante);
+        if transcurrido < INTERVALO_AVISO {
+            return None;
+        }
+        let velocidad =
+            (bytes.saturating_sub(self.bytes) as f64 / transcurrido.as_secs_f64()) as u64;
+        self.instante = ahora;
+        self.bytes = bytes;
+        Some(velocidad)
+    }
+}
+
+/// Elige el primer archivo HTTP del juego cuya fuente esté autorizada.
+fn elegir_archivo(
+    catalogo: &Catalogo,
+    slug: &str,
+) -> Result<(String, String, Politica, String), ErrorGestor> {
+    let Some(indice) = catalogo.indice() else {
+        return Err(ErrorEncolado::NoAutorizado(Denegacion::SinIndice).into());
+    };
+    let juego = indice
+        .games
+        .iter()
+        .find(|g| g.slug == slug)
+        .ok_or(ErrorEncolado::NoAutorizado(Denegacion::JuegoDesconocido))?;
+
+    let mut denegacion = None;
+    for archivo in &juego.artifacts {
+        let Some(url) = &archivo.download_url else {
+            continue;
+        };
+        match catalogo.comprobar(slug, &archivo.source_id) {
+            Decision::Permitida => {
+                let Some(fuente) = indice.sources.iter().find(|s| s.id == archivo.source_id) else {
+                    continue;
+                };
+                let politica = Politica::produccion(fuente.allowed_domains.clone());
+                return Ok((
+                    archivo.source_id.clone(),
+                    url.clone(),
+                    politica,
+                    archivo.sha256.clone(),
+                ));
+            }
+            Decision::Denegada(motivo) => {
+                denegacion.get_or_insert(motivo);
+            }
+        }
+    }
+
+    match denegacion {
+        Some(motivo) => Err(ErrorEncolado::NoAutorizado(motivo).into()),
+        None => Err(ErrorGestor::SinArchivoDescargable(slug.to_owned())),
+    }
+}
+
+fn autorizar(catalogo: &Catalogo, slug: &str, fuente: &str) -> Result<(), ErrorGestor> {
+    match catalogo.comprobar(slug, fuente) {
+        Decision::Permitida => Ok(()),
+        Decision::Denegada(motivo) => Err(ErrorEncolado::NoAutorizado(motivo).into()),
+    }
+}
+
+/// Ruta del parcial. Solo admite identificadores sencillos, para que un slug
+/// nunca pueda salir de la carpeta de descargas.
+fn ruta_parcial(directorio: &Path, slug: &str) -> Result<PathBuf, ErrorGestor> {
+    let valido = !slug.is_empty()
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valido {
+        return Err(ErrorGestor::NombreInvalido(slug.to_owned()));
+    }
+    Ok(directorio.join(format!("{slug}.{EXTENSION_PARCIAL}")))
+}
+
+fn bytes_en_disco(parcial: &Path) -> u64 {
+    std::fs::metadata(parcial).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Borra el archivo parcial. Si no existe, no hay nada que borrar.
+fn borrar_parcial(parcial: &Path) {
+    let _ = std::fs::remove_file(parcial);
+}
