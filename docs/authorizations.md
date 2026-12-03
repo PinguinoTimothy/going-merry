@@ -135,6 +135,17 @@ ofrece la opción correspondiente y lo indica en pantalla.
   - Requisito técnico: librqbit 9.1.0 abre siempre un socket UDP en `[::]:0` para
     los trackers, así que el sistema debe soportar sockets IPv6, aunque la red sea
     solo IPv4. Revisar si una versión futura lo evita.
+  - Reanudación tras reinicio (decisión del usuario, opción C). La persistencia
+    de librqbit (`persistence`) no se usa: al crear la sesión restaura todos los
+    torrents guardados antes de que `Gestor` pueda revisarlos. En su lugar, la app
+    guarda el `.torrent` verificado y su carpeta de salida en su propia base de
+    datos. Al arrancar, `Gestor` revisa las autorizaciones y solo añade a librqbit,
+    en pausa, los torrents que siguen autorizados. Los revocados se pausan con motivo
+    y conservan sus datos. Sin `fastresume`: librqbit revalida las piezas existentes.
+    Carpeta de persistencia: `<app_data_dir>/bittorrent/`, junto a `descargas.sqlite`.
+  - Prueba de extremo a extremo (decisión del usuario, opción a). Un peer simulado
+    descarga sin subida en la sesión de la prueba. No se añade ninguna opción de
+    subida al código de producción.
 
 - **Carpeta de instalación.** Decidido:
   - El usuario puede elegir la carpeta en los ajustes de la aplicación.
