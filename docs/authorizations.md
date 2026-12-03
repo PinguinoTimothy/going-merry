@@ -110,8 +110,8 @@ el equipo no esté conectado, la última revocación aplicada sigue vigente.
 Estas decisiones no están tomadas. Mientras no se resuelvan, la interfaz no
 ofrece la opción correspondiente y lo indica en pantalla.
 
-- **Carpeta de instalación.** La descarga se guarda en la carpeta de datos de
-  la aplicación. Falta decidir si el usuario puede elegir otra carpeta, qué
-  carpeta se usa por defecto y cómo se comprueba el permiso de escritura.
-  Esta decisión llega con la instalación (fase 6). Hasta entonces, la ficha y
-  los ajustes no muestran ningún campo editable.
+- **Carpeta de instalación.** Decidido: el usuario puede elegir la carpeta en
+  los ajustes de la aplicación. Pendiente: qué carpeta se usa por defecto antes
+  de que el usuario elija otra, y cómo se comprueba el permiso de escritura
+  sobre la carpeta elegida. Hasta cerrar estos dos puntos, la ficha y los
+  ajustes no muestran ningún campo editable.
