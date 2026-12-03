@@ -16,6 +16,7 @@ use std::sync::Arc;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::{
     torrent_from_bytes, AddTorrent, AddTorrentOptions, ManagedTorrent, Session, SessionOptions,
+    TorrentStatsState,
 };
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -75,9 +76,26 @@ pub async fn agregar_pausado(
         .add_torrent(AddTorrent::from_bytes(torrent), Some(opciones))
         .await
         .map_err(|error| ErrorTorrent::Sesion(error.to_string()))?;
-    respuesta
+    let manejador = respuesta
         .into_handle()
-        .ok_or_else(|| ErrorTorrent::Sesion("la sesión no devolvió el torrent".to_owned()))
+        .ok_or_else(|| ErrorTorrent::Sesion("la sesión no devolvió el torrent".to_owned()))?;
+    esperar_inicializacion(&manejador).await?;
+    Ok(manejador)
+}
+
+/// Espera a que librqbit termine la comprobación inicial de los datos. Hasta entonces,
+/// reanudar no tiene efecto: librqbit ignora la orden si la comprobación sigue en curso.
+async fn esperar_inicializacion(torrent: &Arc<ManagedTorrent>) -> Result<(), ErrorTorrent> {
+    loop {
+        let estado = torrent.stats();
+        if let Some(error) = estado.error {
+            return Err(ErrorTorrent::Sesion(error));
+        }
+        if !matches!(estado.state, TorrentStatsState::Initializing { .. }) {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 /// Pausa una transferencia. Conserva los datos descargados.
@@ -313,12 +331,16 @@ mod pruebas {
             initial_peers: Some(pares),
             ..AddTorrentOptions::default()
         };
-        sesion
+        let manejador = sesion
             .add_torrent(AddTorrent::from_bytes(bytes), Some(opciones))
             .await
             .expect("debe agregarse")
             .into_handle()
-            .expect("debe quedar gestionado")
+            .expect("debe quedar gestionado");
+        esperar_inicializacion(&manejador)
+            .await
+            .expect("debe inicializarse");
+        manejador
     }
 
     /// Peer mínimo de prueba: el otro extremo de una conexión BitTorrent. Anuncia todas
