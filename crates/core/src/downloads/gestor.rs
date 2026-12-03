@@ -148,6 +148,11 @@ impl Gestor {
         }
     }
 
+    /// Carpeta donde se instalan los juegos, si hay una configurada.
+    pub fn carpeta_instalacion(&self) -> Option<&Path> {
+        self.carpeta_instalacion.as_deref()
+    }
+
     pub fn descargas(&self) -> &[Descarga] {
         self.cola.descargas()
     }

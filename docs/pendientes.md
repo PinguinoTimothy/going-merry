@@ -16,6 +16,11 @@ Verifica siempre el código antes de dar algo por hecho.
 
 ## Hecho en esta sesión
 
+- **Biblioteca de instalados (rama `biblioteca-instalados`, sin commit).**
+  Núcleo: `downloads/biblioteca.rs` con pruebas. Comando `biblioteca_listar`.
+  Interfaz: `LibraryPage` sin filtros ni favoritos. Ajustes y ficha del juego
+  siguen con datos simulados.
+
 - **Carpeta de instalación.** Núcleo (`downloads/carpeta.rs`): carpeta por
   defecto `%LOCALAPPDATA%\going-merry\games`, comprobación de escritura y
   rechazo de rutas vacías o relativas. Persistencia en la tabla `ajustes`.
@@ -34,8 +39,12 @@ Verifica siempre el código antes de dar algo por hecho.
 
 Por prioridad aproximada:
 
-1. **Biblioteca.** `services/library.ts` sigue siendo simulado. No existe un
-   comando que liste los juegos instalados, así que el usuario no ve ninguno.
+1. **Biblioteca (parcial).** La lista de instalados ya es real: el núcleo
+   (`downloads/biblioteca.rs`) la deriva de la cola en estado `Instalada` y de
+   la carpeta de instalación, y el comando `biblioteca_listar` la expone. La
+   pantalla solo muestra título y carpeta. Siguen simulados favoritos, ocultar,
+   versiones, tamaño y desinstalar: no tienen backend ni campos en SQLite.
+   Verificado solo por lectura del código Rust; falta `cargo test` en CI.
 2. **Cancelar durante la extracción.** La extracción no se puede interrumpir.
    Si se cancela, el juego queda instalado y la descarga aparece cancelada.
    Necesita decidir si la cancelación debe esperar a la extracción o desinstalar.
