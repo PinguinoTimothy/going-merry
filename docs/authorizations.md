@@ -123,6 +123,19 @@ ofrece la opción correspondiente y lo indica en pantalla.
   y la alternativa (esperar a la extracción) obligaba a mantener un juego que el
   usuario ya no quiere.
 
+- **BitTorrent: decisiones técnicas del spike.** Decidido:
+  - Sin subida: `disable_upload` y la feature `disable-upload` de librqbit.
+  - Sin trackers globales. Solo se aceptan `.torrent` cuyo SHA-256 e infohash
+    coinciden con los publicados y cuyos trackers están declarados en el índice.
+  - Sin magnet links. Su lista de trackers no se puede comprobar antes de usarla,
+    así que se rechazan todos, no solo los que añaden trackers.
+  - Sin descubrimiento local (LSD). No estaba en las decisiones de producto y
+    no se activa sin decisión explícita.
+  - DHT y PEX permitidos, como ya se decidió.
+  - Requisito técnico: librqbit 9.1.0 abre siempre un socket UDP en `[::]:0` para
+    los trackers, así que el sistema debe soportar sockets IPv6, aunque la red sea
+    solo IPv4. Revisar si una versión futura lo evita.
+
 - **Carpeta de instalación.** Decidido:
   - El usuario puede elegir la carpeta en los ajustes de la aplicación.
   - Carpeta por defecto: `%LOCALAPPDATA%\going-merry\games`.

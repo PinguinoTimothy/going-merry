@@ -128,10 +128,13 @@ Pendiente: ejecutar el CI sobre la rama, porque la verificación local usa un to
 
 ### No hecho (en este orden de prioridad)
 1. **Verificar en CI** la rama `biblioteca-instalados` (ya compilada y probada en local).
-2. **Spike de BitTorrent con librqbit** (ahora obligatorio en el MVP): verificar la API exacta
-   de la versión antes de escribir código, validar compilación en Windows MSVC y Linux,
-   desactivar la subida, usar solo trackers del torrent firmado, reanudar tras reinicio y
-   verificar el `.torrent` contra su SHA-256 publicado.
+2. **Spike de BitTorrent con librqbit** (en curso, rama `bittorrent-spike`, sin commit).
+   Hecho: versión fijada (`=9.1.0`) con API verificada en el código fuente; sin subida;
+   sin trackers globales; verificación de `.torrent` (SHA-256, infohash, trackers
+   declarados), con 5 pruebas en verde; decisiones en `docs/authorizations.md`.
+   Pendiente: la prueba de sesión necesita sockets IPv6 (no disponibles en el
+   contenedor de la sesión; el CI debe confirmarla); reanudar tras reinicio;
+   transferencia real de extremo a extremo; compilación en Windows MSVC (solo CI).
 3. **Biblioteca completa:** favoritos, ocultar, versiones instaladas, tamaño en disco,
    desinstalar desde la biblioteca y la ficha (requiere campos en SQLite con migración).
 4. **Fuente de índices nuevos:** descarga del índice desde servidor y comprobación periódica.

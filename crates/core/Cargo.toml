@@ -11,6 +11,9 @@ description = "Núcleo de lógica del launcher. Sin dependencia de Tauri."
 base64.workspace = true
 ed25519-dalek.workspace = true
 futures-util = "0.3"
+# BitTorrent (spike). Versión fijada: la API cambia entre versiones mayores.
+# Sin subida (`disable-upload`) y con TLS en Rust (`rust-tls`), como reqwest.
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
 # Espacio libre del volumen (statvfs en Unix, GetDiskFreeSpaceExW en Windows). MIT OR Apache-2.0.
 fs4 = "1.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }

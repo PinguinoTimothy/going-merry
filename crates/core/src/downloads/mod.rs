@@ -8,4 +8,5 @@ pub mod gestor;
 pub mod http;
 pub mod instalacion;
 pub mod persistencia;
+pub mod torrent;
 pub mod verificacion;
