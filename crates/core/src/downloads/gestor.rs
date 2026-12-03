@@ -18,6 +18,7 @@ use crate::authorization::{Decision, Denegacion};
 use crate::catalog::Catalogo;
 use crate::downloads::cola::{self, Cola, Descarga, ErrorCola, ErrorEncolado, Estado};
 use crate::downloads::http::{self, Control, ErrorHttp, Interrupcion, Politica, Resultado};
+use crate::downloads::instalacion;
 use crate::downloads::persistencia::{Almacen, ErrorPersistencia};
 use crate::downloads::verificacion;
 
@@ -51,6 +52,9 @@ pub enum ErrorGestor {
 #[derive(Debug)]
 pub struct Arranque {
     pub id: u64,
+    pub slug: String,
+    /// Carpeta donde instalar al terminar. `None` deja el archivo descargado sin instalar.
+    pub carpeta_instalacion: Option<PathBuf>,
     pub url: String,
     pub parcial: PathBuf,
     pub politica: Politica,
@@ -81,6 +85,7 @@ struct Registro {
 pub struct Gestor {
     cola: Cola,
     directorio: Option<PathBuf>,
+    carpeta_instalacion: Option<PathBuf>,
     registros: HashMap<u64, Registro>,
 }
 
@@ -89,6 +94,7 @@ impl Gestor {
         Ok(Self {
             cola: Cola::nueva(simultaneas)?,
             directorio: None,
+            carpeta_instalacion: None,
             registros: HashMap::new(),
         })
     }
@@ -113,6 +119,7 @@ impl Gestor {
         Ok(Self {
             cola,
             directorio: None,
+            carpeta_instalacion: None,
             registros: HashMap::new(),
         })
     }
@@ -126,6 +133,19 @@ impl Gestor {
     /// Carpeta donde se guardan los archivos parciales.
     pub fn establecer_directorio(&mut self, directorio: PathBuf) {
         self.directorio = Some(directorio);
+    }
+
+    /// Carpeta donde se instalan los juegos al terminar su descarga. Las descargas ya
+    /// arrancadas conservan la carpeta con la que empezaron.
+    pub fn establecer_carpeta_instalacion(&mut self, carpeta: Option<PathBuf>) {
+        self.carpeta_instalacion = carpeta;
+    }
+
+    /// Marca la descarga como instalada y borra su archivo. Solo si el estado lo permite.
+    pub fn marcar_instalada(&mut self, id: u64, parcial: &Path) {
+        if self.cola.marcar_instalada(id).is_ok() {
+            borrar_parcial(parcial);
+        }
     }
 
     pub fn descargas(&self) -> &[Descarga] {
@@ -275,6 +295,8 @@ impl Gestor {
             let control = Arc::new(Control::nuevo());
             let arranque = Arranque {
                 id,
+                slug: descarga.slug.clone(),
+                carpeta_instalacion: self.carpeta_instalacion.clone(),
                 url: descarga.url.clone(),
                 parcial: descarga.parcial.clone(),
                 politica,
@@ -392,6 +414,8 @@ pub fn bloquear(gestor: &Mutex<Gestor>) -> MutexGuard<'_, Gestor> {
 pub async fn ejecutar(gestor: Arc<Mutex<Gestor>>, arranque: Arranque, notificar: Notificador) {
     let Arranque {
         id,
+        slug,
+        carpeta_instalacion,
         url,
         parcial,
         politica,
@@ -429,10 +453,15 @@ pub async fn ejecutar(gestor: Arc<Mutex<Gestor>>, arranque: Arranque, notificar:
         }
     };
     let resultado = verificar_si_completa(resultado, &parcial, &sha256).await;
+    let (resultado, instalada) =
+        instalar_si_corresponde(resultado, &parcial, &slug, carpeta_instalacion).await;
 
     let instantanea = {
         let mut g = bloquear(&gestor);
         g.finalizar(id, resultado);
+        if instalada {
+            g.marcar_instalada(id, &parcial);
+        }
         g.instantanea(id)
     };
     if let Some(descarga) = instantanea {
@@ -469,6 +498,45 @@ async fn verificar_si_completa(
             Err(ErrorHttp::HashNoCoincide)
         }
         Err(verificacion::ErrorVerificacion::Lectura(motivo)) => Err(ErrorHttp::Escritura(motivo)),
+    }
+}
+
+/// Extrae un archivo verificado en la carpeta de instalación, fuera del bloqueo del gestor.
+/// Devuelve si el juego quedó instalado. Si la extracción falla, la descarga falla y
+/// conserva el archivo para reintentarla.
+async fn instalar_si_corresponde(
+    resultado: Result<Resultado, ErrorHttp>,
+    parcial: &Path,
+    slug: &str,
+    carpeta: Option<PathBuf>,
+) -> (Result<Resultado, ErrorHttp>, bool) {
+    let Some(carpeta) = carpeta else {
+        return (resultado, false);
+    };
+    if !matches!(resultado, Ok(Resultado::Completa { .. })) {
+        return (resultado, false);
+    }
+
+    let archivo = parcial.to_path_buf();
+    let slug_owned = slug.to_owned();
+    let extraccion =
+        tokio::task::spawn_blocking(move || instalacion::instalar(&archivo, &carpeta, &slug_owned))
+            .await;
+
+    match extraccion {
+        Ok(Ok(_)) => (resultado, true),
+        Ok(Err(error)) => (
+            Err(ErrorHttp::Escritura(format!(
+                "no se pudo instalar: {error}"
+            ))),
+            false,
+        ),
+        Err(error) => (
+            Err(ErrorHttp::Escritura(format!(
+                "la instalación se interrumpió: {error}"
+            ))),
+            false,
+        ),
     }
 }
 
@@ -645,5 +713,78 @@ mod tests {
         .await;
 
         assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_instalacion {
+    use super::*;
+    use std::io::Write;
+
+    fn escribir_zip(ruta: &Path, entradas: &[(&str, &[u8])]) {
+        let archivo = std::fs::File::create(ruta).unwrap();
+        let mut zip = zip::ZipWriter::new(archivo);
+        let opciones = zip::write::SimpleFileOptions::default();
+        for (nombre, contenido) in entradas {
+            zip.start_file(*nombre, opciones).unwrap();
+            zip.write_all(contenido).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn completa() -> Result<Resultado, ErrorHttp> {
+        Ok(Resultado::Completa {
+            bytes: 1,
+            etag: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn una_descarga_verificada_se_extrae_en_la_carpeta_de_instalacion() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+        let carpeta = dir.path().join("games");
+
+        let (resultado, instalada) =
+            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta.clone()))
+                .await;
+
+        assert!(instalada);
+        assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
+        assert_eq!(
+            std::fs::read(carpeta.join("ember-chess").join("juego.exe")).unwrap(),
+            b"binario"
+        );
+    }
+
+    #[tokio::test]
+    async fn si_la_carpeta_del_juego_ya_existe_la_descarga_falla_y_conserva_el_archivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+        let carpeta = dir.path().join("games");
+        std::fs::create_dir_all(carpeta.join("ember-chess")).unwrap();
+
+        let (resultado, instalada) =
+            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta)).await;
+
+        assert!(!instalada);
+        assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
+        assert!(parcial.exists());
+    }
+
+    #[tokio::test]
+    async fn sin_carpeta_de_instalacion_el_archivo_se_queda_sin_instalar() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+
+        let (resultado, instalada) =
+            instalar_si_corresponde(completa(), &parcial, "ember-chess", None).await;
+
+        assert!(!instalada);
+        assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
+        assert!(parcial.exists());
     }
 }

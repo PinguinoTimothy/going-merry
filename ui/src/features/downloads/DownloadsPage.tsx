@@ -11,6 +11,7 @@ const ETIQUETA_ESTADO: Record<DownloadItem["state"], string> = {
   running: "Descargando",
   paused: "Pausada",
   downloaded: "Descargada",
+  installed: "Instalada",
   verifying: "Verificando",
   extracting: "Extrayendo",
   completed: "Completada",
@@ -89,7 +90,7 @@ export function DownloadsPage() {
   const cola = items.filter((d) => ["running", "queued", "paused"].includes(d.state));
   const verificacion = items.filter((d) => ["verifying", "extracting"].includes(d.state));
   const errores = items.filter((d) => d.state === "failed");
-  const terminadas = items.filter((d) => ["downloaded", "completed", "cancelled"].includes(d.state));
+  const terminadas = items.filter((d) => ["downloaded", "installed", "completed", "cancelled"].includes(d.state));
   const enCurso = items.filter((d) => d.state === "running").length;
 
   return (

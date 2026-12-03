@@ -103,8 +103,8 @@ por ejemplo mediante una redirección.
 - **Implementada:** cada ruta de la entrada se valida antes de escribir.
   Se rechazan `..`, rutas absolutas, letras de unidad y bytes nulos. Los
   separadores `\` se normalizan. Pruebas en `instalacion.rs`.
-- **Pendiente:** la prueba de extracción completa de un zip real no existe
-  todavía; solo se prueba la validación de rutas.
+- **Pendiente:** no hay prueba de un zip malicioso real que intente escribir
+  fuera de la carpeta; solo se prueba la validación de rutas.
 
 ### T7. Zip malicioso: enlaces simbólicos
 
@@ -121,7 +121,11 @@ posterior llega a otro sitio.
 - **Implementada:** la extracción va a una carpeta temporal y solo se renombra
   a su nombre final cuando termina. Si falla, la temporal se borra. Un zip que
   no es válido no deja restos (`un_archivo_que_no_es_zip_no_deja_nada_instalado`).
-- **Pendiente:** no hay prueba de instalación completa de un zip válido.
+- **Implementada:** un zip válido se extrae en `carpeta/slug` y la descarga
+  queda instalada. Pruebas en `gestor.rs` (`pruebas_instalacion`), que cubren
+  también la carpeta ya existente y la ausencia de carpeta configurada.
+- **Pendiente:** cancelar durante la extracción no la interrumpe. El juego
+  queda instalado aunque la descarga aparezca cancelada.
 
 ### T9. Borrado accidental o maligno de archivos del usuario
 
@@ -134,8 +138,13 @@ copia instalada por una revocación.
   `docs/authorizations.md`).
 - **Implementada:** los identificadores con separadores o `..` se rechazan
   antes de tocar el disco (`un_identificador_con_separadores_no_llega_al_disco`).
-- **Pendiente:** la carpeta de instalación no está decidida. Hasta entonces la
-  instalación no está conectada a la aplicación.
+- **Implementada:** la carpeta de instalación debe ser una ruta absoluta. Si
+  falta, se crea; si no admite escritura, no se guarda y se muestra el motivo
+  (`una_ruta_vacia_o_relativa_se_rechaza_sin_tocar_el_disco`,
+  `crea_la_carpeta_si_falta_y_no_deja_restos`). Por defecto se usa
+  `%LOCALAPPDATA%\going-merry\games`.
+- **Pendiente:** la biblioteca todavía no lista los juegos instalados, así que
+  el usuario no los ve desde la aplicación.
 
 ### T10. BitTorrent: subida no deseada y trackers ajenos
 

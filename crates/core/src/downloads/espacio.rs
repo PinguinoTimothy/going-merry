@@ -1,10 +1,17 @@
 //! Decisión de espacio en disco antes de descargar o instalar.
 //!
-//! Este módulo solo decide si hay espacio suficiente. Leer el espacio libre
-//! depende del sistema operativo y se hará aparte; aquí la decisión se puede
-//! probar sin disco real.
+//! La decisión (`comprobar_espacio`) se prueba sin disco real. La lectura del
+//! espacio libre (`espacio_libre`) pregunta al sistema operativo a través de `fs4`.
+
+use std::io;
+use std::path::Path;
 
 use thiserror::Error;
+
+/// Espacio disponible en bytes para el usuario actual en el volumen de `ruta`.
+pub fn espacio_libre(ruta: &Path) -> io::Result<u64> {
+    fs4::available_space(ruta)
+}
 
 /// Margen de seguridad: un 5 % del tamaño, con un mínimo de 512 MiB.
 const MARGEN_PORCENTAJE: u64 = 5;
@@ -62,6 +69,12 @@ mod tests {
     fn con_espacio_exacto_se_acepta() {
         let tamano = GIB;
         assert!(comprobar_espacio(espacio_necesario(tamano), tamano).is_ok());
+    }
+
+    #[test]
+    fn el_espacio_libre_del_directorio_temporal_se_puede_leer() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(espacio_libre(dir.path()).is_ok());
     }
 
     #[test]

@@ -1,0 +1,65 @@
+# Estado y pendientes para la siguiente sesión
+
+Documento de traspaso. Su objetivo es que una sesión nueva sepa qué está hecho,
+qué está verificado y qué falta, sin depender de la memoria de la anterior.
+Verifica siempre el código antes de dar algo por hecho.
+
+## Rama y revisión
+
+- Rama de trabajo: `fase-6-verificacion-instalacion`. Ya fusionada en `main`
+  mediante las PR #2 y #3. Los commits posteriores a `4cadea4` se revisan en
+  una PR nueva contra `main`.
+- Último commit probado en CI: `f669b60`.
+- CI (`.github/workflows/ci.yml`) en `ubuntu-24.04` y `windows-latest`:
+  `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace`,
+  `npm ci`, `npm test` y `npm run build`. Todo en verde para `f669b60`.
+
+## Hecho en esta sesión
+
+- **Carpeta de instalación.** Núcleo (`downloads/carpeta.rs`): carpeta por
+  defecto `%LOCALAPPDATA%\going-merry\games`, comprobación de escritura y
+  rechazo de rutas vacías o relativas. Persistencia en la tabla `ajustes`.
+  Comandos `ajustes_obtener` y `ajustes_cambiar_carpeta_instalacion`. Pantalla
+  de ajustes con campo editable (solo dentro de la app de escritorio).
+- **Estado `Instalada`.** Nuevo estado en el núcleo. Se guarda como texto
+  `instalada`, sin cambiar el esquema.
+- **Instalación automática.** Tras verificar el SHA-256, el juego se extrae en
+  la carpeta de instalación y el `.zip` se borra. Si la extracción falla, la
+  descarga queda `Fallida` y se conserva el archivo. Pruebas en
+  `gestor.rs` (`pruebas_instalacion`).
+- **Ficha del juego.** Si la descarga está instalada, muestra el motivo en lugar
+  de ofrecer instalar de nuevo.
+
+## Pendientes
+
+Por prioridad aproximada:
+
+1. **Biblioteca.** `services/library.ts` sigue siendo simulado. No existe un
+   comando que liste los juegos instalados, así que el usuario no ve ninguno.
+2. **Cancelar durante la extracción.** La extracción no se puede interrumpir.
+   Si se cancela, el juego queda instalado y la descarga aparece cancelada.
+   Necesita decidir si la cancelación debe esperar a la extracción o desinstalar.
+3. **Prueba de extremo a extremo de la descarga HTTP.** `ejecutar` exige una
+   URL https autorizada, y el servidor de pruebas es http local. Hace falta una
+   forma de inyectar el transporte o de autorizar `127.0.0.1` solo en pruebas.
+4. **Zip malicioso completo.** Solo se prueba la validación de rutas, no un zip
+   real que intente escribir fuera de la carpeta.
+5. **Revocación en caliente.** `catalogo_aplicar` existe, pero nada lo llama
+   (ver `CLAUDE.md`, «Trampas conocidas»).
+6. **Servicios simulados restantes.** Catálogo, notificaciones, biblioteca y
+   ajustes distintos de la carpeta de instalación siguen en `ui/src/services/`
+   con datos simulados.
+7. **BitTorrent.** El spike con librqbit y su integración siguen pendientes.
+8. **Fases 7 a 10.** Biblioteca completa, comprobación de actualizaciones,
+   notificaciones, pruebas E2E y empaquetado.
+
+## Cómo continuar
+
+- Antes de tocar nada, lee `docs/authorizations.md` y `docs/threat-model.md`.
+  Las dos marcan qué está implementado y qué no.
+- Comprueba `git log` y el último estado de CI con
+  `gh api repos/PinguinoTimothy/going-merry/commits/<sha>/check-runs`.
+- Las comprobaciones locales de `CLAUDE.md` pueden no ejecutarse en el entorno
+  de la sesión. Si no se pueden ejecutar, dilo en lugar de afirmar que pasan.
+- Cuando una comprobación pase, indica en el commit o la PR qué se ha
+  verificado de verdad (CI, prueba local o solo lectura).

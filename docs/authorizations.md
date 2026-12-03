@@ -110,8 +110,16 @@ el equipo no esté conectado, la última revocación aplicada sigue vigente.
 Estas decisiones no están tomadas. Mientras no se resuelvan, la interfaz no
 ofrece la opción correspondiente y lo indica en pantalla.
 
-- **Carpeta de instalación.** La descarga se guarda en la carpeta de datos de
-  la aplicación. Falta decidir si el usuario puede elegir otra carpeta, qué
-  carpeta se usa por defecto y cómo se comprueba el permiso de escritura.
-  Esta decisión llega con la instalación (fase 6). Hasta entonces, la ficha y
-  los ajustes no muestran ningún campo editable.
+- **Carpeta de instalación.** Decidido:
+  - El usuario puede elegir la carpeta en los ajustes de la aplicación.
+  - Carpeta por defecto: `%LOCALAPPDATA%\going-merry\games`.
+  - Antes de aceptar una carpeta, la aplicación la crea si falta y comprueba
+    que se puede escribir en ella. Si no se puede, no la guarda y muestra el
+    motivo.
+
+  Estado: el núcleo y los comandos de ajustes aplican estas reglas, y la
+  pantalla de ajustes permite cambiar la carpeta dentro de la aplicación de
+  escritorio. Al verificarse una descarga, el juego se extrae en esta carpeta y
+  el archivo descargado se borra. Si la extracción falla, la descarga queda
+  fallida y se conserva el archivo. La ficha del juego no muestra ningún campo
+  editable.

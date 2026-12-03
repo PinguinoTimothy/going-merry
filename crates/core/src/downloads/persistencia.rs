@@ -28,7 +28,13 @@ CREATE TABLE IF NOT EXISTS metadatos (
     clave TEXT PRIMARY KEY,
     valor INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ajustes (
+    clave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+);
 ";
+
+const CLAVE_CARPETA_INSTALACION: &str = "carpeta_instalacion";
 
 #[derive(Debug, Error)]
 pub enum ErrorPersistencia {
@@ -174,6 +180,32 @@ impl Almacen {
             siguiente_id,
         })
     }
+
+    /// Guarda la carpeta de instalación elegida. Sustituye la anterior.
+    ///
+    /// No comprueba que la carpeta sea escribible: eso lo hace
+    /// `carpeta::comprobar_carpeta` antes de llamar aquí.
+    pub fn guardar_carpeta_instalacion(&mut self, ruta: &Path) -> Result<(), ErrorPersistencia> {
+        self.conexion.execute(
+            "INSERT INTO ajustes (clave, valor) VALUES (?1, ?2)
+             ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
+            params![CLAVE_CARPETA_INSTALACION, ruta_a_texto(ruta)?],
+        )?;
+        Ok(())
+    }
+
+    /// Carpeta de instalación guardada, si el usuario ha elegido una.
+    pub fn carpeta_instalacion(&self) -> Result<Option<PathBuf>, ErrorPersistencia> {
+        let valor: Option<String> = self
+            .conexion
+            .query_row(
+                "SELECT valor FROM ajustes WHERE clave = ?1",
+                params![CLAVE_CARPETA_INSTALACION],
+                |f| f.get(0),
+            )
+            .optional()?;
+        Ok(valor.map(PathBuf::from))
+    }
 }
 
 fn a_i64(valor: u64) -> Result<i64, ErrorPersistencia> {
@@ -198,6 +230,7 @@ fn estado_a_texto(estado: Estado) -> &'static str {
         Estado::Descargando => "descargando",
         Estado::Pausada => "pausada",
         Estado::Descargada => "descargada",
+        Estado::Instalada => "instalada",
         Estado::Fallida => "fallida",
         Estado::Cancelada => "cancelada",
     }
@@ -209,6 +242,7 @@ fn texto_a_estado(texto: &str) -> Result<Estado, ErrorPersistencia> {
         "descargando" => Ok(Estado::Descargando),
         "pausada" => Ok(Estado::Pausada),
         "descargada" => Ok(Estado::Descargada),
+        "instalada" => Ok(Estado::Instalada),
         "fallida" => Ok(Estado::Fallida),
         "cancelada" => Ok(Estado::Cancelada),
         otro => Err(ErrorPersistencia::DatoNoValido(format!(
@@ -282,11 +316,34 @@ mod tests {
             Estado::Descargando,
             Estado::Pausada,
             Estado::Descargada,
+            Estado::Instalada,
             Estado::Fallida,
             Estado::Cancelada,
         ] {
             assert_eq!(texto_a_estado(estado_a_texto(estado)).unwrap(), estado);
         }
+    }
+
+    #[test]
+    fn sin_carpeta_guardada_no_hay_carpeta_de_instalacion() {
+        let almacen = Almacen::en_memoria().unwrap();
+        assert_eq!(almacen.carpeta_instalacion().unwrap(), None);
+    }
+
+    #[test]
+    fn la_carpeta_de_instalacion_se_guarda_y_se_sustituye() {
+        let mut almacen = Almacen::en_memoria().unwrap();
+        almacen
+            .guardar_carpeta_instalacion(Path::new("/datos/juegos-a"))
+            .unwrap();
+        almacen
+            .guardar_carpeta_instalacion(Path::new("/datos/juegos-b"))
+            .unwrap();
+
+        assert_eq!(
+            almacen.carpeta_instalacion().unwrap(),
+            Some(PathBuf::from("/datos/juegos-b"))
+        );
     }
 
     #[test]

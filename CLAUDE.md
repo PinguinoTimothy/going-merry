@@ -71,7 +71,8 @@ Para comprobar la interfaz en Linux: instala WebKitGTK 4.1, ejecuta `cd ui && np
 ## Dónde mirar el estado
 
 - Plan completo de 11 secciones (arquitectura, estructura, diagramas, modelo de datos, pantallas, fases, dependencias, MVP, riesgos e implementación): **no está en el repositorio**. Pide al usuario la versión vigente si la necesitas.
-- Pendientes conocidos y limitaciones: el usuario los mantiene en el documento de estado. Si trabajas en una tarea, comprueba el código antes de asumir que algo está hecho o pendiente.
+- Pendientes conocidos y limitaciones: el usuario los mantiene en el documento de estado.
+- Traspaso entre sesiones: `docs/pendientes.md` recoge lo hecho, lo verificado y lo pendiente de la rama actual. Si trabajas en una tarea, comprueba el código antes de asumir que algo está hecho o pendiente.
 
 ## Trampas conocidas
 
