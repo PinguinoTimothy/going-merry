@@ -38,6 +38,11 @@ impl Control {
         self.0.store(CANCELA, Ordering::SeqCst);
     }
 
+    /// Indica si se ha pedido cancelar. La extracción la consulta para parar a tiempo.
+    pub fn cancelado(&self) -> bool {
+        self.estado() == CANCELA
+    }
+
     fn estado(&self) -> u8 {
         self.0.load(Ordering::SeqCst)
     }

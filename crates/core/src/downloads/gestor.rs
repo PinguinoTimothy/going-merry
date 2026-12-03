@@ -458,8 +458,14 @@ pub async fn ejecutar(gestor: Arc<Mutex<Gestor>>, arranque: Arranque, notificar:
         }
     };
     let resultado = verificar_si_completa(resultado, &parcial, &sha256).await;
-    let (resultado, instalada) =
-        instalar_si_corresponde(resultado, &parcial, &slug, carpeta_instalacion).await;
+    let (resultado, instalada) = instalar_si_corresponde(
+        resultado,
+        &parcial,
+        &slug,
+        carpeta_instalacion,
+        Arc::clone(&control),
+    )
+    .await;
 
     let instantanea = {
         let mut g = bloquear(&gestor);
@@ -508,28 +514,42 @@ async fn verificar_si_completa(
 
 /// Extrae un archivo verificado en la carpeta de instalación, fuera del bloqueo del gestor.
 /// Devuelve si el juego quedó instalado. Si la extracción falla, la descarga falla y
-/// conserva el archivo para reintentarla.
+/// conserva el archivo para reintentarla. Si se cancela durante la extracción, nada queda
+/// instalado y la descarga termina como interrumpida por cancelación.
 async fn instalar_si_corresponde(
     resultado: Result<Resultado, ErrorHttp>,
     parcial: &Path,
     slug: &str,
     carpeta: Option<PathBuf>,
+    control: Arc<Control>,
 ) -> (Result<Resultado, ErrorHttp>, bool) {
     let Some(carpeta) = carpeta else {
         return (resultado, false);
     };
-    if !matches!(resultado, Ok(Resultado::Completa { .. })) {
-        return (resultado, false);
-    }
+    let (bytes, etag) = match resultado {
+        Ok(Resultado::Completa { bytes, etag }) => (bytes, etag),
+        otro => return (otro, false),
+    };
 
     let archivo = parcial.to_path_buf();
     let slug_owned = slug.to_owned();
-    let extraccion =
-        tokio::task::spawn_blocking(move || instalacion::instalar(&archivo, &carpeta, &slug_owned))
-            .await;
+    let extraccion = tokio::task::spawn_blocking(move || {
+        instalacion::instalar_interrumpible(&archivo, &carpeta, &slug_owned, &|| {
+            control.cancelado()
+        })
+    })
+    .await;
 
     match extraccion {
-        Ok(Ok(_)) => (resultado, true),
+        Ok(Ok(_)) => (Ok(Resultado::Completa { bytes, etag }), true),
+        Ok(Err(instalacion::ErrorInstalacion::Cancelada)) => (
+            Ok(Resultado::Interrumpida {
+                bytes,
+                motivo: Interrupcion::Cancelacion,
+                etag,
+            }),
+            false,
+        ),
         Ok(Err(error)) => (
             Err(ErrorHttp::Escritura(format!(
                 "no se pudo instalar: {error}"
@@ -751,9 +771,14 @@ mod pruebas_instalacion {
         escribir_zip(&parcial, &[("juego.exe", b"binario")]);
         let carpeta = dir.path().join("games");
 
-        let (resultado, instalada) =
-            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta.clone()))
-                .await;
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            Some(carpeta.clone()),
+            Arc::new(Control::nuevo()),
+        )
+        .await;
 
         assert!(instalada);
         assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
@@ -771,12 +796,47 @@ mod pruebas_instalacion {
         let carpeta = dir.path().join("games");
         std::fs::create_dir_all(carpeta.join("ember-chess")).unwrap();
 
-        let (resultado, instalada) =
-            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta)).await;
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            Some(carpeta),
+            Arc::new(Control::nuevo()),
+        )
+        .await;
 
         assert!(!instalada);
         assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
         assert!(parcial.exists());
+    }
+
+    #[tokio::test]
+    async fn cancelar_antes_de_extraer_no_instala_y_termina_interrumpida() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+        let carpeta = dir.path().join("games");
+        let control = Arc::new(Control::nuevo());
+        control.cancelar();
+
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            Some(carpeta.clone()),
+            control,
+        )
+        .await;
+
+        assert!(!instalada);
+        assert!(matches!(
+            resultado,
+            Ok(Resultado::Interrumpida {
+                motivo: Interrupcion::Cancelacion,
+                ..
+            })
+        ));
+        assert!(!carpeta.join("ember-chess").exists());
     }
 
     #[tokio::test]
@@ -785,8 +845,14 @@ mod pruebas_instalacion {
         let parcial = dir.path().join("ember-chess.parcial");
         escribir_zip(&parcial, &[("juego.exe", b"binario")]);
 
-        let (resultado, instalada) =
-            instalar_si_corresponde(completa(), &parcial, "ember-chess", None).await;
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            None,
+            Arc::new(Control::nuevo()),
+        )
+        .await;
 
         assert!(!instalada);
         assert!(matches!(resultado, Ok(Resultado::Completa { .. })));

@@ -124,8 +124,12 @@ posterior llega a otro sitio.
 - **Implementada:** un zip válido se extrae en `carpeta/slug` y la descarga
   queda instalada. Pruebas en `gestor.rs` (`pruebas_instalacion`), que cubren
   también la carpeta ya existente y la ausencia de carpeta configurada.
-- **Pendiente:** cancelar durante la extracción no la interrumpe. El juego
-  queda instalado aunque la descarga aparezca cancelada.
+- **Implementada:** cancelar durante la extracción la interrumpe y deshace la
+  instalación: la carpeta temporal y, si ya estaba colocada, la carpeta del juego
+  se borran. La cancelación se consulta antes de cada entrada del zip, antes de
+  colocar la carpeta y después de colocarla (`instalar_interrumpible`, pruebas
+  `cancelar_en_cualquier_punto_no_deja_nada_instalado` y
+  `cancelar_antes_de_extraer_no_instala_y_termina_interrumpida`).
 
 ### T9. Borrado accidental o maligno de archivos del usuario
 

@@ -110,6 +110,14 @@ el equipo no esté conectado, la última revocación aplicada sigue vigente.
 Estas decisiones no están tomadas. Mientras no se resuelvan, la interfaz no
 ofrece la opción correspondiente y lo indica en pantalla.
 
+- **Cancelar durante la instalación.** Decidido: cancelar deshace la instalación.
+  Mientras se extrae, la cancelación para la extracción y borra lo escrito. Tras
+  colocar la carpeta del juego, si se cancela, la carpeta también se borra. El
+  archivo descargado se borra y la descarga queda cancelada. Nunca queda un juego
+  instalado con la descarga cancelada. Motivo: la cola y el disco deben coincidir,
+  y la alternativa (esperar a la extracción) obligaba a mantener un juego que el
+  usuario ya no quiere.
+
 - **Carpeta de instalación.** Decidido:
   - El usuario puede elegir la carpeta en los ajustes de la aplicación.
   - Carpeta por defecto: `%LOCALAPPDATA%\going-merry\games`.

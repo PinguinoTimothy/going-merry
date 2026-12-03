@@ -45,9 +45,10 @@ Por prioridad aproximada:
    pantalla solo muestra título y carpeta. Siguen simulados favoritos, ocultar,
    versiones, tamaño y desinstalar: no tienen backend ni campos en SQLite.
    Verificado solo por lectura del código Rust; falta `cargo test` en CI.
-2. **Cancelar durante la extracción.** La extracción no se puede interrumpir.
-   Si se cancela, el juego queda instalado y la descarga aparece cancelada.
-   Necesita decidir si la cancelación debe esperar a la extracción o desinstalar.
+2. **Cancelar durante la extracción (resuelto en código, sin verificar en CI).**
+   Cancelar para la extracción y deshace la instalación. Decisión en
+   `docs/authorizations.md`, sección 8. Pruebas en `instalacion.rs` y `gestor.rs`.
+   No se ha compilado en el entorno de la sesión.
 3. **Prueba de extremo a extremo de la descarga HTTP.** `ejecutar` exige una
    URL https autorizada, y el servidor de pruebas es http local. Hace falta una
    forma de inyectar el transporte o de autorizar `127.0.0.1` solo en pruebas.
