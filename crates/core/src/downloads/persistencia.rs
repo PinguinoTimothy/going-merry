@@ -10,6 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
 use crate::downloads::cola::{Descarga, Estado};
+use crate::index::Protocolo;
 
 const ESQUEMA: &str = "
 CREATE TABLE IF NOT EXISTS descargas (
@@ -35,8 +36,9 @@ CREATE TABLE IF NOT EXISTS ajustes (
 ";
 
 /// Versión del esquema que escribe esta build. La versión 1 es `ESQUEMA`, sin
-/// `user_version`; la 2 añade la tabla de torrents. Ver `migrar`.
-const VERSION_ESQUEMA: i64 = 2;
+/// `user_version`; la 2 añade la tabla de torrents; la 3, el protocolo de cada descarga.
+/// Ver `migrar`.
+const VERSION_ESQUEMA: i64 = 3;
 
 /// Migración de la versión 1 a la 2. Solo crea tablas nuevas: no toca `descargas`.
 const MIGRACION_V2: &str = "
@@ -50,6 +52,10 @@ CREATE TABLE IF NOT EXISTS torrents (
     pausada        INTEGER NOT NULL
 );
 ";
+
+/// Migración de la versión 2 a la 3. Las descargas que ya existen son HTTP.
+const MIGRACION_V3: &str =
+    "ALTER TABLE descargas ADD COLUMN protocolo TEXT NOT NULL DEFAULT 'http';";
 
 const CLAVE_CARPETA_INSTALACION: &str = "carpeta_instalacion";
 
@@ -80,6 +86,7 @@ struct Fila {
     etag: Option<String>,
     estado: String,
     error: Option<String>,
+    protocolo: String,
 }
 
 /// Torrent verificado, guardado para reanudarlo tras un reinicio.
@@ -128,8 +135,8 @@ impl Almacen {
         {
             let mut insertar = transaccion.prepare(
                 "INSERT INTO descargas
-                    (id, slug, fuente, url, parcial, bytes_hechos, bytes_totales, etag, estado, error)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    (id, slug, fuente, url, parcial, bytes_hechos, bytes_totales, etag, estado, error, protocolo)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             for descarga in descargas {
                 let parcial = ruta_a_texto(&descarga.parcial)?;
@@ -145,6 +152,7 @@ impl Almacen {
                     &descarga.etag,
                     estado_a_texto(descarga.estado),
                     &descarga.error,
+                    protocolo_a_texto(descarga.protocolo),
                 ])?;
             }
         }
@@ -160,7 +168,7 @@ impl Almacen {
     /// Lee la cola guardada. Un dato que no se entiende es un error, no se ignora.
     pub fn cargar(&self) -> Result<Guardado, ErrorPersistencia> {
         let mut sentencia = self.conexion.prepare(
-            "SELECT id, slug, fuente, url, parcial, bytes_hechos, bytes_totales, etag, estado, error
+            "SELECT id, slug, fuente, url, parcial, bytes_hechos, bytes_totales, etag, estado, error, protocolo
              FROM descargas ORDER BY id",
         )?;
         let filas = sentencia.query_map([], |f| {
@@ -175,6 +183,7 @@ impl Almacen {
                 etag: f.get(7)?,
                 estado: f.get(8)?,
                 error: f.get(9)?,
+                protocolo: f.get(10)?,
             })
         })?;
 
@@ -192,6 +201,7 @@ impl Almacen {
                 etag: fila.etag,
                 estado: texto_a_estado(&fila.estado)?,
                 error: fila.error,
+                protocolo: texto_a_protocolo(&fila.protocolo)?,
             });
         }
 
@@ -314,6 +324,9 @@ fn migrar(conexion: &Connection) -> Result<(), ErrorPersistencia> {
     if version < 2 {
         transaccion.execute_batch(MIGRACION_V2)?;
     }
+    if version < 3 {
+        transaccion.execute_batch(MIGRACION_V3)?;
+    }
     transaccion.pragma_update(None, "user_version", VERSION_ESQUEMA)?;
     transaccion.commit()?;
     Ok(())
@@ -347,6 +360,23 @@ fn estado_a_texto(estado: Estado) -> &'static str {
     }
 }
 
+fn protocolo_a_texto(protocolo: Protocolo) -> &'static str {
+    match protocolo {
+        Protocolo::Http => "http",
+        Protocolo::Torrent => "torrent",
+    }
+}
+
+fn texto_a_protocolo(texto: &str) -> Result<Protocolo, ErrorPersistencia> {
+    match texto {
+        "http" => Ok(Protocolo::Http),
+        "torrent" => Ok(Protocolo::Torrent),
+        otro => Err(ErrorPersistencia::DatoNoValido(format!(
+            "protocolo «{otro}»"
+        ))),
+    }
+}
+
 fn texto_a_estado(texto: &str) -> Result<Estado, ErrorPersistencia> {
     match texto {
         "en_cola" => Ok(Estado::EnCola),
@@ -368,6 +398,7 @@ mod tests {
 
     fn descarga(id: u64, estado: Estado) -> Descarga {
         Descarga {
+            protocolo: Protocolo::Http,
             id,
             slug: format!("juego-{id}"),
             fuente: "fuente-prueba".to_owned(),
@@ -538,7 +569,11 @@ mod tests {
             // Deja la base como la escribía la versión 1: sin tabla de torrents y sin versión.
             let conexion = Connection::open(&ruta).unwrap();
             conexion
-                .execute_batch("DROP TABLE torrents; PRAGMA user_version = 0;")
+                .execute_batch(
+                    "ALTER TABLE descargas DROP COLUMN protocolo;
+                     DROP TABLE torrents;
+                     PRAGMA user_version = 0;",
+                )
                 .unwrap();
         }
 
@@ -553,5 +588,52 @@ mod tests {
             .pragma_query_value(None, "user_version", |f| f.get(0))
             .unwrap();
         assert_eq!(version, VERSION_ESQUEMA);
+    }
+
+    #[test]
+    fn una_base_de_la_version_2_añade_el_protocolo_http_a_las_descargas() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("descargas.sqlite");
+        {
+            let mut almacen = Almacen::abrir(&ruta).unwrap();
+            almacen.guardar(&[descarga(1, Estado::Pausada)], 2).unwrap();
+        }
+        {
+            // Deja la base como la escribía la versión 2: sin columna protocolo, con torrents.
+            let conexion = Connection::open(&ruta).unwrap();
+            conexion
+                .execute_batch(
+                    "ALTER TABLE descargas DROP COLUMN protocolo;
+                     PRAGMA user_version = 2;",
+                )
+                .unwrap();
+        }
+
+        let almacen = Almacen::abrir(&ruta).unwrap();
+
+        let guardado = almacen.cargar().unwrap();
+        assert_eq!(guardado.descargas[0].protocolo, Protocolo::Http);
+        let version: i64 = almacen
+            .conexion
+            .pragma_query_value(None, "user_version", |f| f.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION_ESQUEMA);
+    }
+
+    #[test]
+    fn un_protocolo_torrent_sobrevive_al_guardado() {
+        let mut almacen = Almacen::en_memoria().unwrap();
+        let mut torrent = descarga(4, Estado::Pausada);
+        torrent.protocolo = Protocolo::Torrent;
+        almacen.guardar(std::slice::from_ref(&torrent), 5).unwrap();
+
+        let guardado = almacen.cargar().unwrap();
+
+        assert_eq!(guardado.descargas, vec![torrent]);
+    }
+
+    #[test]
+    fn un_protocolo_desconocido_se_rechaza() {
+        assert!(texto_a_protocolo("ftp").is_err());
     }
 }

@@ -58,6 +58,7 @@ mod pruebas {
 
     fn descarga(id: u64, slug: &str, estado: Estado) -> Descarga {
         Descarga {
+            protocolo: crate::index::Protocolo::Http,
             id,
             slug: slug.to_owned(),
             fuente: "fuente-prueba".to_owned(),

@@ -10,6 +10,7 @@ use thiserror::Error;
 
 use crate::authorization::{Decision, Denegacion};
 use crate::catalog::Catalogo;
+use crate::index::Protocolo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Estado {
@@ -29,6 +30,8 @@ pub struct Descarga {
     pub id: u64,
     pub slug: String,
     pub fuente: String,
+    /// Protocolo por el que se obtiene el archivo. Hoy todas las descargas son HTTP.
+    pub protocolo: Protocolo,
     pub url: String,
     /// Archivo temporal donde se escriben los bytes. Permite reanudar.
     pub parcial: PathBuf,
@@ -146,6 +149,7 @@ impl Cola {
             id,
             slug: slug.to_owned(),
             fuente: fuente.to_owned(),
+            protocolo: Protocolo::Http,
             url: url.to_owned(),
             parcial,
             bytes_hechos: 0,

@@ -143,6 +143,13 @@ ofrece la opción correspondiente y lo indica en pantalla.
     en pausa, los torrents que siguen autorizados. Los revocados se pausan con motivo
     y conservan sus datos. Sin `fastresume`: librqbit revalida las piezas existentes.
     Carpeta de persistencia: `<app_data_dir>/bittorrent/`, junto a `descargas.sqlite`.
+  - Origen del `.torrent` (decisión del usuario, opción A). El índice incluye una
+    URL para el `.torrent`, además del SHA-256, el infohash y los trackers. La app
+    lo descarga por HTTP con las mismas reglas que un archivo del juego y lo
+    verifica contra su SHA-256 antes de usarlo. Esto cambia el formato del índice.
+    Pendiente: cómo convive el formato nuevo con las apps que ya están instaladas
+    (versión de formato y calendario de publicación). Hasta que se decida, el índice
+    nuevo no se publica.
   - Prueba de extremo a extremo (decisión del usuario, opción a). Un peer simulado
     descarga sin subida en la sesión de la prueba. No se añade ninguna opción de
     subida al código de producción.
