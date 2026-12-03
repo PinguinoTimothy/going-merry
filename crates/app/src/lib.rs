@@ -78,6 +78,13 @@ fn configurar_descargas(app: &tauri::App) {
         }
     };
     gestor.establecer_directorio(directorio);
+    let elegida = almacen
+        .as_ref()
+        .and_then(|almacen| almacen.carpeta_instalacion().ok().flatten());
+    gestor.establecer_carpeta_instalacion(launcher_core::downloads::carpeta::carpeta_efectiva(
+        elegida,
+        commands::ajustes::carpeta_por_defecto_del_sistema(),
+    ));
 
     let estado = app.state::<state::EstadoApp>();
     *launcher_core::downloads::gestor::bloquear(&estado.descargas) = gestor;

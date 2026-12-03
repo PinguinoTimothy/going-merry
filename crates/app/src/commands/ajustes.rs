@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use launcher_core::downloads::carpeta::{carpeta_efectiva, carpeta_por_defecto, comprobar_carpeta};
+use launcher_core::downloads::gestor::bloquear;
 use serde::Serialize;
 use tauri::State;
 
@@ -22,7 +23,8 @@ pub struct AjustesVista {
     pub carpeta_elegida: bool,
 }
 
-fn carpeta_por_defecto_del_sistema() -> Option<PathBuf> {
+/// Carpeta por defecto según `%LOCALAPPDATA%` del sistema.
+pub(crate) fn carpeta_por_defecto_del_sistema() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     carpeta_por_defecto(base.as_deref())
 }
@@ -57,11 +59,14 @@ pub fn ajustes_cambiar_carpeta_instalacion(
     let ruta = PathBuf::from(ruta);
     comprobar_carpeta(&ruta).map_err(|e| e.to_string())?;
 
+    // Orden de bloqueo: descargas antes que almacén (ver `state.rs`).
+    let mut gestor = bloquear(&estado.descargas);
     let mut almacen = estado.almacen.lock().unwrap_or_else(|e| e.into_inner());
     let almacen = almacen.as_mut().ok_or_else(|| MENSAJE_ALMACEN.to_owned())?;
     almacen
         .guardar_carpeta_instalacion(&ruta)
         .map_err(|e| e.to_string())?;
+    gestor.establecer_carpeta_instalacion(Some(ruta.clone()));
 
     Ok(vista(Some(ruta)))
 }

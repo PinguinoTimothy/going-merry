@@ -265,6 +265,17 @@ impl Cola {
         Ok(())
     }
 
+    /// Marca como instalada una descarga cuyo juego ya está extraído.
+    pub fn marcar_instalada(&mut self, id: u64) -> Result<(), ErrorCola> {
+        self.transicion(
+            id,
+            "marcar_instalada",
+            &[Estado::Descargada],
+            Estado::Instalada,
+        )?;
+        Ok(())
+    }
+
     /// Acepta también `Pausada`: si la última parte llegó justo al pausar, la descarga ya está completa.
     pub fn completar(&mut self, id: u64) -> Result<(), ErrorCola> {
         self.transicion(
@@ -374,6 +385,20 @@ mod tests {
         cola.pausar(ids[0]).unwrap();
         cola.reanudar(ids[0]).unwrap();
         assert_eq!(cola.get(ids[0]).unwrap().estado, Estado::EnCola);
+    }
+
+    #[test]
+    fn solo_una_descarga_completada_puede_marcarse_instalada() {
+        let (mut cola, ids) = cola_con(2, 2);
+        cola.iniciar(ids[0]).unwrap();
+        cola.completar(ids[0]).unwrap();
+        cola.marcar_instalada(ids[0]).unwrap();
+        assert_eq!(cola.get(ids[0]).unwrap().estado, Estado::Instalada);
+
+        assert!(matches!(
+            cola.marcar_instalada(ids[1]),
+            Err(ErrorCola::Transicion { .. })
+        ));
     }
 
     #[test]

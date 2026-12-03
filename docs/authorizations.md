@@ -117,7 +117,9 @@ ofrece la opción correspondiente y lo indica en pantalla.
     que se puede escribir en ella. Si no se puede, no la guarda y muestra el
     motivo.
 
-  Estado: el núcleo y los comandos de ajustes ya aplican estas reglas, y la
+  Estado: el núcleo y los comandos de ajustes aplican estas reglas, y la
   pantalla de ajustes permite cambiar la carpeta dentro de la aplicación de
-  escritorio. El instalador todavía no usa esta carpeta, y la ficha del juego
-  no muestra ningún campo editable.
+  escritorio. Al verificarse una descarga, el juego se extrae en esta carpeta y
+  el archivo descargado se borra. Si la extracción falla, la descarga queda
+  fallida y se conserva el archivo. La ficha del juego no muestra ningún campo
+  editable.

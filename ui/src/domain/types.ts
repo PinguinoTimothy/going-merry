@@ -81,6 +81,7 @@ export type DownloadState =
   | "running"
   | "paused"
   | "downloaded"
+  | "installed"
   | "verifying"
   | "extracting"
   | "completed"

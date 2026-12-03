@@ -13,6 +13,9 @@ export const FACTOR_ESPACIO = 2;
 export const MOTIVO_JUGAR_PENDIENTE =
   "El lanzamiento de juegos llega con la fase de biblioteca.";
 
+export const MOTIVO_INSTALADA =
+  "El juego ya está instalado. Jugarlo desde la biblioteca todavía no está disponible.";
+
 export const MOTIVO_DESCARGADA =
   "El archivo está descargado. La verificación y la instalación llegan con la fase 6.";
 
@@ -52,6 +55,9 @@ export function accionPrincipal(params: {
   // Una descarga terminada o fallida ocupa el juego hasta que el usuario la gestione.
   if (estadoDescarga === "downloaded") {
     return { tipo: "no_disponible", habilitado: false, motivo: MOTIVO_DESCARGADA };
+  }
+  if (estadoDescarga === "installed") {
+    return { tipo: "no_disponible", habilitado: false, motivo: MOTIVO_INSTALADA };
   }
   if (estadoDescarga === "failed") {
     return { tipo: "no_disponible", habilitado: false, motivo: MOTIVO_FALLIDA };
