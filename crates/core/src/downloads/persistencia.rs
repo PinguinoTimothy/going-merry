@@ -34,6 +34,23 @@ CREATE TABLE IF NOT EXISTS ajustes (
 );
 ";
 
+/// Versión del esquema que escribe esta build. La versión 1 es `ESQUEMA`, sin
+/// `user_version`; la 2 añade la tabla de torrents. Ver `migrar`.
+const VERSION_ESQUEMA: i64 = 2;
+
+/// Migración de la versión 1 a la 2. Solo crea tablas nuevas: no toca `descargas`.
+const MIGRACION_V2: &str = "
+CREATE TABLE IF NOT EXISTS torrents (
+    id             INTEGER PRIMARY KEY,
+    slug           TEXT NOT NULL,
+    fuente         TEXT NOT NULL,
+    infohash       TEXT NOT NULL,
+    torrent        BLOB NOT NULL,
+    carpeta_salida TEXT NOT NULL,
+    pausada        INTEGER NOT NULL
+);
+";
+
 const CLAVE_CARPETA_INSTALACION: &str = "carpeta_instalacion";
 
 #[derive(Debug, Error)]
@@ -65,6 +82,21 @@ struct Fila {
     error: Option<String>,
 }
 
+/// Torrent verificado, guardado para reanudarlo tras un reinicio.
+///
+/// `torrent` son los bytes del `.torrent` ya comprobados contra el índice firmado.
+/// `id` es el de la descarga en la cola.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentGuardado {
+    pub id: u64,
+    pub slug: String,
+    pub fuente: String,
+    pub infohash: String,
+    pub torrent: Vec<u8>,
+    pub carpeta_salida: PathBuf,
+    pub pausada: bool,
+}
+
 /// Almacén de la cola. Cada guardado sustituye el contenido anterior en una transacción.
 pub struct Almacen {
     conexion: Connection,
@@ -81,6 +113,7 @@ impl Almacen {
 
     fn desde_conexion(conexion: Connection) -> Result<Self, ErrorPersistencia> {
         conexion.execute_batch(ESQUEMA)?;
+        migrar(&conexion)?;
         Ok(Self { conexion })
     }
 
@@ -206,6 +239,84 @@ impl Almacen {
             .optional()?;
         Ok(valor.map(PathBuf::from))
     }
+
+    /// Guarda un torrent verificado. Si ya existe uno con el mismo identificador, lo sustituye.
+    pub fn guardar_torrent(&mut self, torrent: &TorrentGuardado) -> Result<(), ErrorPersistencia> {
+        self.conexion.execute(
+            "INSERT INTO torrents (id, slug, fuente, infohash, torrent, carpeta_salida, pausada)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                slug = excluded.slug,
+                fuente = excluded.fuente,
+                infohash = excluded.infohash,
+                torrent = excluded.torrent,
+                carpeta_salida = excluded.carpeta_salida,
+                pausada = excluded.pausada",
+            params![
+                a_i64(torrent.id)?,
+                &torrent.slug,
+                &torrent.fuente,
+                &torrent.infohash,
+                &torrent.torrent,
+                ruta_a_texto(&torrent.carpeta_salida)?,
+                torrent.pausada,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Torrents guardados, ordenados por identificador.
+    pub fn cargar_torrents(&self) -> Result<Vec<TorrentGuardado>, ErrorPersistencia> {
+        let mut consulta = self.conexion.prepare(
+            "SELECT id, slug, fuente, infohash, torrent, carpeta_salida, pausada
+             FROM torrents ORDER BY id",
+        )?;
+        let filas = consulta
+            .query_map([], |f| {
+                Ok((
+                    f.get::<_, i64>(0)?,
+                    f.get::<_, String>(1)?,
+                    f.get::<_, String>(2)?,
+                    f.get::<_, String>(3)?,
+                    f.get::<_, Vec<u8>>(4)?,
+                    f.get::<_, String>(5)?,
+                    f.get::<_, bool>(6)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        filas
+            .into_iter()
+            .map(
+                |(id, slug, fuente, infohash, torrent, carpeta_salida, pausada)| {
+                    Ok(TorrentGuardado {
+                        id: a_u64(id)?,
+                        slug,
+                        fuente,
+                        infohash,
+                        torrent,
+                        carpeta_salida: PathBuf::from(carpeta_salida),
+                        pausada,
+                    })
+                },
+            )
+            .collect()
+    }
+}
+
+/// Lleva la base a `VERSION_ESQUEMA`. Una base sin `user_version` (0) tiene el esquema 1.
+/// Todo el cambio va en una transacción: si falla, la base queda como estaba.
+fn migrar(conexion: &Connection) -> Result<(), ErrorPersistencia> {
+    let version: i64 = conexion.pragma_query_value(None, "user_version", |f| f.get(0))?;
+    if version >= VERSION_ESQUEMA {
+        return Ok(());
+    }
+    let transaccion = conexion.unchecked_transaction()?;
+    if version < 2 {
+        transaccion.execute_batch(MIGRACION_V2)?;
+    }
+    transaccion.pragma_update(None, "user_version", VERSION_ESQUEMA)?;
+    transaccion.commit()?;
+    Ok(())
 }
 
 fn a_i64(valor: u64) -> Result<i64, ErrorPersistencia> {
@@ -375,5 +486,72 @@ mod tests {
 
         assert_eq!(restaurada.estado, Estado::Pausada);
         assert_eq!(restaurada.bytes_hechos, 37);
+    }
+
+    fn torrent(id: u64) -> TorrentGuardado {
+        TorrentGuardado {
+            id,
+            slug: format!("juego-{id}"),
+            fuente: "fuente-prueba".to_owned(),
+            infohash: "a".repeat(40),
+            torrent: vec![1, 2, 3, 4],
+            carpeta_salida: PathBuf::from(format!("/datos/juego-{id}")),
+            pausada: true,
+        }
+    }
+
+    #[test]
+    fn un_torrent_guardado_sobrevive_a_reabrir_la_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("descargas.sqlite");
+        {
+            let mut almacen = Almacen::abrir(&ruta).unwrap();
+            almacen.guardar_torrent(&torrent(3)).unwrap();
+        }
+
+        let almacen = Almacen::abrir(&ruta).unwrap();
+
+        assert_eq!(almacen.cargar_torrents().unwrap(), vec![torrent(3)]);
+    }
+
+    #[test]
+    fn guardar_un_torrent_con_el_mismo_id_lo_sustituye() {
+        let mut almacen = Almacen::en_memoria().unwrap();
+        almacen.guardar_torrent(&torrent(3)).unwrap();
+        let mut cambiado = torrent(3);
+        cambiado.pausada = false;
+
+        almacen.guardar_torrent(&cambiado).unwrap();
+
+        assert_eq!(almacen.cargar_torrents().unwrap(), vec![cambiado]);
+    }
+
+    #[test]
+    fn una_base_de_la_version_1_se_migra_sin_perder_descargas() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("descargas.sqlite");
+        {
+            let mut almacen = Almacen::abrir(&ruta).unwrap();
+            almacen.guardar(&[descarga(1, Estado::Pausada)], 2).unwrap();
+        }
+        {
+            // Deja la base como la escribía la versión 1: sin tabla de torrents y sin versión.
+            let conexion = Connection::open(&ruta).unwrap();
+            conexion
+                .execute_batch("DROP TABLE torrents; PRAGMA user_version = 0;")
+                .unwrap();
+        }
+
+        let almacen = Almacen::abrir(&ruta).unwrap();
+
+        let guardado = almacen.cargar().unwrap();
+        assert_eq!(guardado.descargas.len(), 1);
+        assert_eq!(guardado.descargas[0].id, 1);
+        assert!(almacen.cargar_torrents().unwrap().is_empty());
+        let version: i64 = almacen
+            .conexion
+            .pragma_query_value(None, "user_version", |f| f.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION_ESQUEMA);
     }
 }
