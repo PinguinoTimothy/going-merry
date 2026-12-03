@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use librqbit::api::TorrentIdOrHash;
 use librqbit::{
-    torrent_from_bytes, AddTorrent, AddTorrentOptions, ManagedTorrent, Session, SessionOptions,
-    TorrentStatsState,
+    torrent_from_bytes, AddTorrent, AddTorrentOptions, DhtSessionConfig, ManagedTorrent, Session,
+    SessionOptions, TorrentStatsState,
 };
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -43,6 +43,12 @@ pub fn opciones_de_sesion() -> SessionOptions {
         disable_upload: true,
         disable_local_service_discovery: true,
         trackers: HashSet::new(),
+        // DHT activo sin persistencia: por defecto librqbit guarda su estado en una
+        // carpeta del sistema, fuera de la carpeta de datos de la app.
+        dht: Some(DhtSessionConfig {
+            persistence: None,
+            ..DhtSessionConfig::default()
+        }),
         ..SessionOptions::default()
     }
 }
@@ -261,6 +267,10 @@ mod pruebas {
         assert!(opciones.disable_upload);
         assert!(opciones.trackers.is_empty());
         assert!(opciones.disable_local_service_discovery);
+        assert!(opciones
+            .dht
+            .as_ref()
+            .is_some_and(|dht| dht.persistence.is_none()));
     }
 
     #[tokio::test]
