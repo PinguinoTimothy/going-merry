@@ -459,7 +459,9 @@ async fn verificar_si_completa(
     let comprobacion =
         tokio::task::spawn_blocking(move || verificacion::comprobar_sha256(&ruta, &esperado))
             .await
-            .map_err(|error| ErrorHttp::Escritura(format!("la verificación se interrumpió: {error}")))?;
+            .map_err(|error| {
+                ErrorHttp::Escritura(format!("la verificación se interrumpió: {error}"))
+            })?;
     match comprobacion {
         Ok(()) => Ok(Resultado::Completa { bytes, etag }),
         Err(verificacion::ErrorVerificacion::NoCoincide) => {
@@ -570,4 +572,78 @@ fn bytes_en_disco(parcial: &Path) -> u64 {
 /// Borra el archivo parcial. Si no existe, no hay nada que borrar.
 fn borrar_parcial(parcial: &Path) {
     let _ = std::fs::remove_file(parcial);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn una_descarga_con_el_hash_publicado_se_acepta() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("juego.parcial");
+        std::fs::write(&parcial, b"contenido").unwrap();
+
+        let resultado = verificar_si_completa(
+            Ok(Resultado::Completa {
+                bytes: 9,
+                etag: None,
+            }),
+            &parcial,
+            &sha256_hex(b"contenido"),
+        )
+        .await;
+
+        assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
+        assert!(parcial.exists(), "un archivo válido no se borra");
+    }
+
+    #[tokio::test]
+    async fn una_descarga_con_otro_hash_se_borra_y_falla() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("juego.parcial");
+        std::fs::write(&parcial, b"contenido alterado").unwrap();
+
+        let resultado = verificar_si_completa(
+            Ok(Resultado::Completa {
+                bytes: 18,
+                etag: None,
+            }),
+            &parcial,
+            &sha256_hex(b"contenido"),
+        )
+        .await;
+
+        assert!(matches!(resultado, Err(ErrorHttp::HashNoCoincide)));
+        assert!(
+            !parcial.exists(),
+            "un archivo que no coincide se borra para reiniciar"
+        );
+    }
+
+    #[tokio::test]
+    async fn un_archivo_que_no_se_puede_leer_da_error_sin_borrar_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("no-existe.parcial");
+
+        let resultado = verificar_si_completa(
+            Ok(Resultado::Completa {
+                bytes: 0,
+                etag: None,
+            }),
+            &parcial,
+            &sha256_hex(b"x"),
+        )
+        .await;
+
+        assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
+    }
 }
