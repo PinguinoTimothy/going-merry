@@ -32,6 +32,11 @@ pub fn carpeta_por_defecto(local_app_data: Option<&Path>) -> Option<PathBuf> {
     Some(base.join(SUBCARPETA_APP).join(SUBCARPETA_JUEGOS))
 }
 
+/// Carpeta que se usa al instalar: la elegida por el usuario o, si no hay, la de por defecto.
+pub fn carpeta_efectiva(elegida: Option<PathBuf>, por_defecto: Option<PathBuf>) -> Option<PathBuf> {
+    elegida.or(por_defecto)
+}
+
 /// Crea la carpeta si falta y comprueba que se puede escribir en ella.
 ///
 /// Escribe y borra un archivo de prueba. No deja nada en la carpeta si
@@ -61,6 +66,19 @@ mod tests {
     fn sin_local_app_data_no_hay_carpeta_por_defecto() {
         assert_eq!(carpeta_por_defecto(None), None);
         assert_eq!(carpeta_por_defecto(Some(Path::new(""))), None);
+    }
+
+    #[test]
+    fn la_carpeta_elegida_tiene_prioridad_sobre_la_de_por_defecto() {
+        let elegida = PathBuf::from("/mis-juegos");
+        let defecto = PathBuf::from("/por-defecto");
+
+        assert_eq!(
+            carpeta_efectiva(Some(elegida.clone()), Some(defecto.clone())),
+            Some(elegida)
+        );
+        assert_eq!(carpeta_efectiva(None, Some(defecto.clone())), Some(defecto));
+        assert_eq!(carpeta_efectiva(None, None), None);
     }
 
     #[test]

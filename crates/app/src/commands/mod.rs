@@ -1,5 +1,6 @@
 //! Comandos IPC. Cada comando delega en el núcleo y devuelve su resultado.
 
+pub mod ajustes;
 pub mod catalogo;
 pub mod descargas;
 
