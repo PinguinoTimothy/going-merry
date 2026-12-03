@@ -329,7 +329,9 @@ mod pruebas {
         tokio::spawn(async move {
             while let Ok((conexion, _)) = escucha.accept().await {
                 tokio::spawn(async move {
-                    let _ = servir(conexion, relleno, piezas).await;
+                    if let Err(error) = servir(conexion, relleno, piezas).await {
+                        eprintln!("peer de prueba: conexión cerrada: {error}");
+                    }
                 });
             }
         });
@@ -445,7 +447,11 @@ mod pruebas {
         })
         .await;
 
-        assert!(plazo.is_ok(), "la descarga no terminó en 60 s");
+        assert!(
+            plazo.is_ok(),
+            "la descarga no terminó en 60 s: {:?}",
+            torrent.stats()
+        );
         assert_eq!(
             std::fs::read(salida.join("juego")).unwrap(),
             vec![7u8; 64 * 1024]
