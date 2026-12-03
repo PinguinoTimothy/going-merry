@@ -124,8 +124,12 @@ posterior llega a otro sitio.
 - **Implementada:** un zip válido se extrae en `carpeta/slug` y la descarga
   queda instalada. Pruebas en `gestor.rs` (`pruebas_instalacion`), que cubren
   también la carpeta ya existente y la ausencia de carpeta configurada.
-- **Pendiente:** cancelar durante la extracción no la interrumpe. El juego
-  queda instalado aunque la descarga aparezca cancelada.
+- **Implementada:** cancelar durante la extracción la interrumpe y deshace la
+  instalación: la carpeta temporal y, si ya estaba colocada, la carpeta del juego
+  se borran. La cancelación se consulta antes de cada entrada del zip, antes de
+  colocar la carpeta y después de colocarla (`instalar_interrumpible`, pruebas
+  `cancelar_en_cualquier_punto_no_deja_nada_instalado` y
+  `cancelar_antes_de_extraer_no_instala_y_termina_interrumpida`).
 
 ### T9. Borrado accidental o maligno de archivos del usuario
 
@@ -173,9 +177,13 @@ fuente no declaró.
   detiene la cola y conserva los bytes parciales (pruebas
   `una_fuente_revocada_detiene_la_cola_y_conserva_los_bytes` y
   `reanudar_una_descarga_de_fuente_revocada_se_rechaza`).
-- **Pendiente:** la aplicación no llama todavía a `catalogo_aplicar` cuando
-  llega un índice nuevo, así que la revocación no se aplica en caliente desde
-  la app.
+- **Implementada:** `catalogo_aplicar` revisa las descargas no terminadas al
+  aplicar un índice nuevo: las pausa con motivo y conserva sus datos
+  (`Gestor::revisar_autorizaciones`, pruebas en `gestor.rs`,
+  `pruebas_revocacion`).
+- **Pendiente:** nada obtiene índices nuevos todavía. La comprobación periódica
+  del catálogo no existe, así que la revocación solo llega si alguien llama al
+  comando.
 
 ### T13. Datos simulados que parecen reales
 

@@ -5,9 +5,10 @@
 //! temporal y solo se renombra a su nombre final cuando está completo, así que
 //! una instalación interrumpida no deja un juego a medias.
 //!
-//! La carpeta de instalación todavía no está decidida (ver `docs/authorizations.md`,
-//! sección 8). Estas funciones reciben la carpeta como parámetro y la aplicación
-//! no las usa todavía.
+//! Las funciones reciben la carpeta como parámetro. La carpeta la elige el usuario en
+//! los ajustes, o se usa la de por defecto (ver `carpeta.rs`).
+//!
+//! Cancelar a mitad de la instalación deja el equipo como estaba: ver `instalar_interrumpible`.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader};
@@ -36,6 +37,8 @@ pub enum ErrorInstalacion {
     NoInstalado,
     #[error("error de disco durante la instalación: {0}")]
     Disco(String),
+    #[error("la instalación se canceló")]
+    Cancelada,
 }
 
 /// Convierte una ruta de entrada en una ruta dentro de `destino`, o la rechaza.
@@ -87,13 +90,21 @@ fn validar_nombre(slug: &str) -> Result<(), ErrorInstalacion> {
 }
 
 /// Extrae un zip en `destino`, comprobando cada entrada antes de escribirla.
-pub fn extraer_zip(archivo: &Path, destino: &Path) -> Result<(), ErrorInstalacion> {
+/// `cancelado` se consulta antes de cada entrada; si devuelve `true`, se para con `Cancelada`.
+pub fn extraer_zip(
+    archivo: &Path,
+    destino: &Path,
+    cancelado: &dyn Fn() -> bool,
+) -> Result<(), ErrorInstalacion> {
     let fichero = File::open(archivo).map_err(|e| ErrorInstalacion::Disco(e.to_string()))?;
     let mut zip = zip::ZipArchive::new(BufReader::new(fichero))
         .map_err(|e| ErrorInstalacion::ArchivoNoValido(e.to_string()))?;
 
     fs::create_dir_all(destino).map_err(|e| ErrorInstalacion::Disco(e.to_string()))?;
     for indice in 0..zip.len() {
+        if cancelado() {
+            return Err(ErrorInstalacion::Cancelada);
+        }
         let mut entrada = zip
             .by_index(indice)
             .map_err(|e| ErrorInstalacion::ArchivoNoValido(e.to_string()))?;
@@ -123,6 +134,19 @@ pub fn instalar(
     carpeta_juegos: &Path,
     slug: &str,
 ) -> Result<PathBuf, ErrorInstalacion> {
+    instalar_interrumpible(archivo, carpeta_juegos, slug, &|| false)
+}
+
+/// Como `instalar`, pero `cancelado` se consulta en tres puntos: antes de cada entrada
+/// del zip, antes de colocar la carpeta y después de colocarla. Si alguna consulta
+/// devuelve `true`, no queda nada instalado y el resultado es `Cancelada`.
+/// Quien llama decide qué hacer con el archivo descargado.
+pub fn instalar_interrumpible(
+    archivo: &Path,
+    carpeta_juegos: &Path,
+    slug: &str,
+    cancelado: &dyn Fn() -> bool,
+) -> Result<PathBuf, ErrorInstalacion> {
     validar_nombre(slug)?;
     let definitiva = carpeta_juegos.join(slug);
     if definitiva.exists() {
@@ -135,14 +159,23 @@ pub fn instalar(
     // Restos de un intento anterior interrumpido.
     let _ = fs::remove_dir_all(&temporal);
 
-    if let Err(error) = extraer_zip(archivo, &temporal) {
+    if let Err(error) = extraer_zip(archivo, &temporal, cancelado) {
         let _ = fs::remove_dir_all(&temporal);
         return Err(error);
+    }
+    if cancelado() {
+        let _ = fs::remove_dir_all(&temporal);
+        return Err(ErrorInstalacion::Cancelada);
     }
     // Renombrar una carpeta dentro del mismo volumen es la colocación atómica.
     if let Err(error) = fs::rename(&temporal, &definitiva) {
         let _ = fs::remove_dir_all(&temporal);
         return Err(ErrorInstalacion::Disco(error.to_string()));
+    }
+    // Si se canceló justo al colocarla, se deshace: cancelar deja el equipo como estaba.
+    if cancelado() {
+        let _ = fs::remove_dir_all(&definitiva);
+        return Err(ErrorInstalacion::Cancelada);
     }
     Ok(definitiva)
 }
@@ -160,6 +193,49 @@ pub fn desinstalar(carpeta_juegos: &Path, slug: &str) -> Result<(), ErrorInstala
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn zip_de_una_entrada(ruta: &Path) {
+        use std::io::Write;
+        let archivo = fs::File::create(ruta).unwrap();
+        let mut zip = zip::ZipWriter::new(archivo);
+        zip.start_file("juego.exe", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"binario").unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn cancelar_en_cualquier_punto_no_deja_nada_instalado() {
+        // Con una entrada hay tres consultas: antes de la entrada, antes de colocar
+        // la carpeta y después de colocarla. Cancelar en cada una deja el equipo limpio.
+        for en_consulta in 1..=3 {
+            let dir = tempfile::tempdir().unwrap();
+            let archivo = dir.path().join("juego.zip");
+            zip_de_una_entrada(&archivo);
+            let carpeta = dir.path().join("games");
+            fs::create_dir_all(&carpeta).unwrap();
+
+            let llamadas = std::cell::Cell::new(0);
+            let cancelado = || {
+                llamadas.set(llamadas.get() + 1);
+                llamadas.get() == en_consulta
+            };
+
+            let resultado = instalar_interrumpible(&archivo, &carpeta, "ember-chess", &cancelado);
+            assert!(
+                matches!(resultado, Err(ErrorInstalacion::Cancelada)),
+                "consulta {en_consulta}: {resultado:?}"
+            );
+            assert!(
+                !carpeta.join("ember-chess").exists(),
+                "consulta {en_consulta}"
+            );
+            assert!(
+                !carpeta.join(".ember-chess.instalando").exists(),
+                "consulta {en_consulta}"
+            );
+        }
+    }
 
     fn raiz() -> PathBuf {
         PathBuf::from("/datos/juegos")
@@ -231,6 +307,89 @@ mod tests {
         assert!(matches!(error, ErrorInstalacion::ArchivoNoValido(_)));
         assert!(!juegos.join("ember-chess").exists());
         assert!(!juegos.join(".ember-chess.instalando").exists());
+    }
+
+    /// Zip con entradas arbitrarias: (nombre, contenido, es_enlace). En un enlace, el contenido
+    /// es el destino. Se usa `add_symlink` porque `unix_permissions` descarta los bits de tipo.
+    fn zip_con(ruta: &Path, entradas: &[(&str, &[u8], bool)]) {
+        use std::io::Write;
+        let archivo = fs::File::create(ruta).unwrap();
+        let mut zip = zip::ZipWriter::new(archivo);
+        for (nombre, contenido, es_enlace) in entradas {
+            let opciones = zip::write::SimpleFileOptions::default();
+            if *es_enlace {
+                zip.add_symlink(*nombre, String::from_utf8_lossy(contenido), opciones)
+                    .unwrap();
+            } else {
+                zip.start_file(*nombre, opciones).unwrap();
+                zip.write_all(contenido).unwrap();
+            }
+        }
+        zip.finish().unwrap();
+    }
+
+    /// Prepara un directorio con el zip, la carpeta de juegos y un «fuera» donde nunca debe escribirse.
+    fn escenario(entradas: &[(&str, &[u8], bool)]) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let archivo = dir.path().join("malicioso.zip");
+        zip_con(&archivo, entradas);
+        let juegos = dir.path().join("juegos");
+        fs::create_dir_all(&juegos).unwrap();
+        (dir, archivo, juegos)
+    }
+
+    #[test]
+    fn un_zip_con_salida_de_la_carpeta_no_escribe_fuera_ni_deja_restos() {
+        // La primera entrada es válida: debe desaparecer junto con todo lo extraído antes del fallo.
+        let (dir, archivo, juegos) = escenario(&[
+            ("bin/juego.exe", b"valido", false),
+            ("../escapado.txt", b"fuera", false),
+        ]);
+
+        let error = instalar(&archivo, &juegos, "ember-chess").unwrap_err();
+
+        assert!(matches!(error, ErrorInstalacion::RutaNoPermitida(_)));
+        assert!(
+            !dir.path().join("escapado.txt").exists(),
+            "no debe escribir fuera"
+        );
+        assert!(!juegos.join("ember-chess").exists());
+        assert!(!juegos.join(".ember-chess.instalando").exists());
+    }
+
+    #[test]
+    fn un_zip_con_ruta_absoluta_o_de_unidad_se_rechaza() {
+        for nombre in [
+            "/etc/pasada.txt",
+            "C:/Windows/pasada.txt",
+            "a/../../pasada.txt",
+        ] {
+            let (dir, archivo, juegos) = escenario(&[(nombre, b"x", false)]);
+
+            let error = instalar(&archivo, &juegos, "ember-chess").unwrap_err();
+
+            assert!(
+                matches!(error, ErrorInstalacion::RutaNoPermitida(_)),
+                "{nombre}"
+            );
+            assert!(!juegos.join("ember-chess").exists(), "{nombre}");
+            assert!(!dir.path().join("pasada.txt").exists(), "{nombre}");
+        }
+    }
+
+    #[test]
+    fn un_zip_con_enlace_simbolico_se_rechaza_sin_crear_nada() {
+        let (dir, archivo, juegos) = escenario(&[
+            ("bin/juego.exe", b"valido", false),
+            ("enlace", b"/etc/passwd", true),
+        ]);
+
+        let error = instalar(&archivo, &juegos, "ember-chess").unwrap_err();
+
+        assert!(matches!(error, ErrorInstalacion::EnlaceSimbolico(_)));
+        assert!(!juegos.join("ember-chess").exists());
+        assert!(!juegos.join(".ember-chess.instalando").exists());
+        assert!(!dir.path().join("enlace").exists());
     }
 
     #[test]

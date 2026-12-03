@@ -16,6 +16,11 @@ Verifica siempre el código antes de dar algo por hecho.
 
 ## Hecho en esta sesión
 
+- **Biblioteca de instalados (rama `biblioteca-instalados`, sin commit).**
+  Núcleo: `downloads/biblioteca.rs` con pruebas. Comando `biblioteca_listar`.
+  Interfaz: `LibraryPage` sin filtros ni favoritos. Ajustes y ficha del juego
+  siguen con datos simulados.
+
 - **Carpeta de instalación.** Núcleo (`downloads/carpeta.rs`): carpeta por
   defecto `%LOCALAPPDATA%\going-merry\games`, comprobación de escritura y
   rechazo de rutas vacías o relativas. Persistencia en la tabla `ajustes`.
@@ -34,18 +39,28 @@ Verifica siempre el código antes de dar algo por hecho.
 
 Por prioridad aproximada:
 
-1. **Biblioteca.** `services/library.ts` sigue siendo simulado. No existe un
-   comando que liste los juegos instalados, así que el usuario no ve ninguno.
-2. **Cancelar durante la extracción.** La extracción no se puede interrumpir.
-   Si se cancela, el juego queda instalado y la descarga aparece cancelada.
-   Necesita decidir si la cancelación debe esperar a la extracción o desinstalar.
-3. **Prueba de extremo a extremo de la descarga HTTP.** `ejecutar` exige una
-   URL https autorizada, y el servidor de pruebas es http local. Hace falta una
-   forma de inyectar el transporte o de autorizar `127.0.0.1` solo en pruebas.
-4. **Zip malicioso completo.** Solo se prueba la validación de rutas, no un zip
-   real que intente escribir fuera de la carpeta.
-5. **Revocación en caliente.** `catalogo_aplicar` existe, pero nada lo llama
-   (ver `CLAUDE.md`, «Trampas conocidas»).
+1. **Biblioteca (parcial).** La lista de instalados ya es real: el núcleo
+   (`downloads/biblioteca.rs`) la deriva de la cola en estado `Instalada` y de
+   la carpeta de instalación, y el comando `biblioteca_listar` la expone. La
+   pantalla solo muestra título y carpeta. Siguen simulados favoritos, ocultar,
+   versiones, tamaño y desinstalar: no tienen backend ni campos en SQLite.
+   Compilado y probado en local; falta el CI.
+2. **Cancelar durante la extracción (resuelto en código, sin verificar en CI).**
+   Cancelar para la extracción y deshace la instalación. Decisión en
+   `docs/authorizations.md`, sección 8. Pruebas en `instalacion.rs` y `gestor.rs`.
+   Compilado y probado en local; falta el CI.
+3. **Prueba de extremo a extremo de la descarga HTTP (resuelto en código, sin
+   verificar en CI).** `pruebas_ejecucion_completa` en `gestor.rs` encola con el
+   catálogo firmado de prueba, transfiere desde `127.0.0.1` y verifica, extrae e
+   instala. La política local la pone la prueba en el `Arranque`; producción no
+   cambia. Probado en local.
+4. **Zip malicioso completo (resuelto en código, sin verificar en CI).** Pruebas
+   en `instalacion.rs` con zips reales: salida de la carpeta tras una entrada
+   válida, rutas absolutas y de unidad, y enlaces simbólicos. Comprueban que no
+   se escribe fuera y que no queda ningún resto. Probado en local.
+5. **Revocación en caliente (parcial).** `catalogo_aplicar` ya aplica la revisión
+   de descargas (pausa con motivo, conserva datos). Falta la fuente de índices
+   nuevos: la comprobación periódica no existe todavía. Probado en local; falta el CI.
 6. **Servicios simulados restantes.** Catálogo, notificaciones, biblioteca y
    ajustes distintos de la carpeta de instalación siguen en `ui/src/services/`
    con datos simulados.

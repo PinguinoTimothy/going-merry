@@ -67,6 +67,13 @@ export interface InstalledGame {
   hidden: boolean;
 }
 
+/** Juego instalado tal como lo muestra la biblioteca. Solo incluye lo que el núcleo ya conoce. */
+export interface JuegoInstaladoResumen {
+  slug: string;
+  title: string;
+  installPath: string;
+}
+
 export interface InstallEvent {
   slug: string;
   action: "install" | "update" | "uninstall" | "verify" | "withdrawn_detected";

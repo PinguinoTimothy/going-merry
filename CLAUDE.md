@@ -77,7 +77,7 @@ Para comprobar la interfaz en Linux: instala WebKitGTK 4.1, ejecuta `cd ui && np
 ## Trampas conocidas
 
 - **Índices de prueba:** `fixtures/indice-prueba*.json` solo se cargan en `debug`. En `release` la lista de claves de confianza está vacía, así que no hay catálogo. No embebas la clave de prueba en un build de producción.
-- **Revocación en caliente:** `catalogo_aplicar` existe, pero nada lo llama todavía. El núcleo sí lo prueba.
+- **Revocación en caliente:** `catalogo_aplicar` revisa las descargas no terminadas (`Gestor::revisar_autorizaciones`). Falta la fuente de índices nuevos: nada descarga ni comprueba índices todavía, así que solo se aplica si alguien llama al comando.
 - **Pausa en BitTorrent y HTTP:** la pausa se detecta al llegar al siguiente trozo, así que un servidor silencioso retrasa la pausa.
 - **Persistencia:** la cola SQLite se restaura al arrancar con las descargas en curso como pausadas. No cambies el esquema sin migración.
 - **Verificación SHA-256:** un archivo que no coincide con su hash se borra, porque reanudarlo no serviría. Esto es intencionado.

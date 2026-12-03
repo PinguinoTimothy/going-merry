@@ -148,6 +148,11 @@ impl Gestor {
         }
     }
 
+    /// Carpeta donde se instalan los juegos, si hay una configurada.
+    pub fn carpeta_instalacion(&self) -> Option<&Path> {
+        self.carpeta_instalacion.as_deref()
+    }
+
     pub fn descargas(&self) -> &[Descarga] {
         self.cola.descargas()
     }
@@ -203,6 +208,40 @@ impl Gestor {
         autorizar(catalogo, &slug, &fuente)?;
         self.cola.reanudar(id)?;
         Ok(())
+    }
+
+    /// Aplica una revocación a las descargas que no han terminado. Las que están en cola o
+    /// en curso se pausan con un motivo; las ya pausadas reciben el motivo. Los datos parciales
+    /// se conservan. Las instaladas y las terminadas no se tocan. Devuelve los identificadores
+    /// afectados.
+    pub fn revisar_autorizaciones(&mut self, catalogo: &Catalogo) -> Vec<u64> {
+        let pendientes: Vec<(u64, String, String, Estado)> = self
+            .cola
+            .descargas()
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.estado,
+                    Estado::EnCola | Estado::Descargando | Estado::Pausada
+                )
+            })
+            .map(|d| (d.id, d.slug.clone(), d.fuente.clone(), d.estado))
+            .collect();
+
+        let mut afectadas = Vec::new();
+        for (id, slug, fuente, estado) in pendientes {
+            if autorizar(catalogo, &slug, &fuente).is_ok() {
+                continue;
+            }
+            let pausada = match estado {
+                Estado::Pausada => true,
+                _ => self.pausar(id).is_ok(),
+            };
+            if pausada && self.cola.establecer_motivo(id, MOTIVO_REVOCADA).is_ok() {
+                afectadas.push(id);
+            }
+        }
+        afectadas
     }
 
     /// Cancela una descarga. Sus bytes parciales se borran.
@@ -453,8 +492,14 @@ pub async fn ejecutar(gestor: Arc<Mutex<Gestor>>, arranque: Arranque, notificar:
         }
     };
     let resultado = verificar_si_completa(resultado, &parcial, &sha256).await;
-    let (resultado, instalada) =
-        instalar_si_corresponde(resultado, &parcial, &slug, carpeta_instalacion).await;
+    let (resultado, instalada) = instalar_si_corresponde(
+        resultado,
+        &parcial,
+        &slug,
+        carpeta_instalacion,
+        Arc::clone(&control),
+    )
+    .await;
 
     let instantanea = {
         let mut g = bloquear(&gestor);
@@ -503,28 +548,42 @@ async fn verificar_si_completa(
 
 /// Extrae un archivo verificado en la carpeta de instalación, fuera del bloqueo del gestor.
 /// Devuelve si el juego quedó instalado. Si la extracción falla, la descarga falla y
-/// conserva el archivo para reintentarla.
+/// conserva el archivo para reintentarla. Si se cancela durante la extracción, nada queda
+/// instalado y la descarga termina como interrumpida por cancelación.
 async fn instalar_si_corresponde(
     resultado: Result<Resultado, ErrorHttp>,
     parcial: &Path,
     slug: &str,
     carpeta: Option<PathBuf>,
+    control: Arc<Control>,
 ) -> (Result<Resultado, ErrorHttp>, bool) {
     let Some(carpeta) = carpeta else {
         return (resultado, false);
     };
-    if !matches!(resultado, Ok(Resultado::Completa { .. })) {
-        return (resultado, false);
-    }
+    let (bytes, etag) = match resultado {
+        Ok(Resultado::Completa { bytes, etag }) => (bytes, etag),
+        otro => return (otro, false),
+    };
 
     let archivo = parcial.to_path_buf();
     let slug_owned = slug.to_owned();
-    let extraccion =
-        tokio::task::spawn_blocking(move || instalacion::instalar(&archivo, &carpeta, &slug_owned))
-            .await;
+    let extraccion = tokio::task::spawn_blocking(move || {
+        instalacion::instalar_interrumpible(&archivo, &carpeta, &slug_owned, &|| {
+            control.cancelado()
+        })
+    })
+    .await;
 
     match extraccion {
-        Ok(Ok(_)) => (resultado, true),
+        Ok(Ok(_)) => (Ok(Resultado::Completa { bytes, etag }), true),
+        Ok(Err(instalacion::ErrorInstalacion::Cancelada)) => (
+            Ok(Resultado::Interrumpida {
+                bytes,
+                motivo: Interrupcion::Cancelacion,
+                etag,
+            }),
+            false,
+        ),
         Ok(Err(error)) => (
             Err(ErrorHttp::Escritura(format!(
                 "no se pudo instalar: {error}"
@@ -619,6 +678,10 @@ fn autorizar(catalogo: &Catalogo, slug: &str, fuente: &str) -> Result<(), ErrorG
         Decision::Denegada(motivo) => Err(ErrorEncolado::NoAutorizado(motivo).into()),
     }
 }
+
+/// Motivo visible de una descarga detenida porque su fuente dejó de estar autorizada.
+pub const MOTIVO_REVOCADA: &str =
+    "La fuente ya no está autorizada. Los datos descargados se conservan en el equipo.";
 
 /// Ruta del parcial. Solo admite identificadores sencillos, para que un slug
 /// nunca pueda salir de la carpeta de descargas.
@@ -746,9 +809,14 @@ mod pruebas_instalacion {
         escribir_zip(&parcial, &[("juego.exe", b"binario")]);
         let carpeta = dir.path().join("games");
 
-        let (resultado, instalada) =
-            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta.clone()))
-                .await;
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            Some(carpeta.clone()),
+            Arc::new(Control::nuevo()),
+        )
+        .await;
 
         assert!(instalada);
         assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
@@ -766,12 +834,47 @@ mod pruebas_instalacion {
         let carpeta = dir.path().join("games");
         std::fs::create_dir_all(carpeta.join("ember-chess")).unwrap();
 
-        let (resultado, instalada) =
-            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta)).await;
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            Some(carpeta),
+            Arc::new(Control::nuevo()),
+        )
+        .await;
 
         assert!(!instalada);
         assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
         assert!(parcial.exists());
+    }
+
+    #[tokio::test]
+    async fn cancelar_antes_de_extraer_no_instala_y_termina_interrumpida() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+        let carpeta = dir.path().join("games");
+        let control = Arc::new(Control::nuevo());
+        control.cancelar();
+
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            Some(carpeta.clone()),
+            control,
+        )
+        .await;
+
+        assert!(!instalada);
+        assert!(matches!(
+            resultado,
+            Ok(Resultado::Interrumpida {
+                motivo: Interrupcion::Cancelacion,
+                ..
+            })
+        ));
+        assert!(!carpeta.join("ember-chess").exists());
     }
 
     #[tokio::test]
@@ -780,11 +883,249 @@ mod pruebas_instalacion {
         let parcial = dir.path().join("ember-chess.parcial");
         escribir_zip(&parcial, &[("juego.exe", b"binario")]);
 
-        let (resultado, instalada) =
-            instalar_si_corresponde(completa(), &parcial, "ember-chess", None).await;
+        let (resultado, instalada) = instalar_si_corresponde(
+            completa(),
+            &parcial,
+            "ember-chess",
+            None,
+            Arc::new(Control::nuevo()),
+        )
+        .await;
 
         assert!(!instalada);
         assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
         assert!(parcial.exists());
+    }
+}
+
+/// Camino completo de una descarga: encolado con el catálogo firmado de prueba, transferencia
+/// real por HTTP, verificación, extracción e instalación. El servidor es local (127.0.0.1)
+/// y la política de la transferencia se construye aquí, no en producción: `ejecutar` recibe
+/// la política ya decidida, así que la comprobación de autorización (`arrancables`) no cambia.
+#[cfg(test)]
+mod pruebas_ejecucion_completa {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Write};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use crate::signing::ClaveDeConfianza;
+
+    const INDICE_FIRMADO: &str = include_str!("../../../../fixtures/indice-prueba.firmado.json");
+    const SLUG: &str = "ember-chess";
+
+    fn catalogo_firmado() -> Catalogo {
+        let clave = SigningKey::from_bytes(&[7u8; 32]);
+        let claves = vec![ClaveDeConfianza {
+            key_id: "clave-prueba".to_owned(),
+            clave_publica: clave.verifying_key().to_bytes(),
+        }];
+        let mut catalogo = Catalogo::nuevo();
+        catalogo
+            .aplicar(INDICE_FIRMADO, &claves)
+            .expect("el índice de prueba debe aplicarse");
+        catalogo
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// Zip en memoria con un único archivo.
+    fn zip_de_prueba() -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("bin/juego.exe", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"binario de prueba").unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    async fn servidor_con(cuerpo: Vec<u8>) -> MockServer {
+        let servidor = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/juego.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(cuerpo))
+            .mount(&servidor)
+            .await;
+        servidor
+    }
+
+    /// Encola el juego con el catálogo firmado y devuelve el gestor, el id y la descarga lista para arrancar.
+    fn encolar_y_arrancar(dir: &Path) -> (Gestor, u64) {
+        let mut gestor = Gestor::nuevo(1).unwrap();
+        gestor.establecer_directorio(dir.join("descargas"));
+        std::fs::create_dir_all(dir.join("descargas")).unwrap();
+        let id = gestor.encolar(&catalogo_firmado(), SLUG).unwrap();
+        gestor.cola.iniciar(id).unwrap();
+        (gestor, id)
+    }
+
+    fn arranque_local(
+        id: u64,
+        gestor: &Gestor,
+        servidor: &MockServer,
+        carpeta: &Path,
+        sha256: String,
+    ) -> Arranque {
+        let descarga = gestor.instantanea(id).unwrap();
+        Arranque {
+            id,
+            slug: SLUG.to_owned(),
+            carpeta_instalacion: Some(carpeta.to_path_buf()),
+            url: format!("{}/juego.zip", servidor.uri()),
+            parcial: descarga.parcial.clone(),
+            politica: Politica {
+                dominios: vec!["127.0.0.1".to_owned()],
+                esquemas: vec!["http".to_owned()],
+            },
+            sha256,
+            etag: None,
+            control: Arc::new(Control::nuevo()),
+        }
+    }
+
+    #[tokio::test]
+    async fn una_descarga_autorizada_se_transfiere_verifica_e_instala() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = zip_de_prueba();
+        let servidor = servidor_con(zip.clone()).await;
+        let (gestor, id) = encolar_y_arrancar(dir.path());
+        let carpeta = dir.path().join("games");
+        let arranque = arranque_local(id, &gestor, &servidor, &carpeta, sha256_hex(&zip));
+        let parcial = arranque.parcial.clone();
+
+        let gestor = Arc::new(Mutex::new(gestor));
+        let notificar: Notificador = Arc::new(|_: Evento| {});
+        ejecutar(Arc::clone(&gestor), arranque, notificar).await;
+
+        let g = bloquear(&gestor);
+        assert_eq!(g.instantanea(id).unwrap().estado, Estado::Instalada);
+        assert_eq!(
+            std::fs::read(carpeta.join(SLUG).join("bin").join("juego.exe")).unwrap(),
+            b"binario de prueba"
+        );
+        assert!(!parcial.exists(), "el zip se borra al instalar");
+        assert!(!carpeta.join(format!(".{SLUG}.instalando")).exists());
+    }
+
+    #[tokio::test]
+    async fn un_archivo_con_otro_hash_falla_sin_instalar_ni_dejar_restos() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = zip_de_prueba();
+        let servidor = servidor_con(zip).await;
+        let (gestor, id) = encolar_y_arrancar(dir.path());
+        let carpeta = dir.path().join("games");
+        let arranque = arranque_local(id, &gestor, &servidor, &carpeta, "0".repeat(64));
+        let parcial = arranque.parcial.clone();
+
+        let gestor = Arc::new(Mutex::new(gestor));
+        let notificar: Notificador = Arc::new(|_: Evento| {});
+        ejecutar(Arc::clone(&gestor), arranque, notificar).await;
+
+        let g = bloquear(&gestor);
+        let descarga = g.instantanea(id).unwrap();
+        assert_eq!(descarga.estado, Estado::Fallida);
+        assert!(descarga.error.unwrap_or_default().contains("SHA-256"));
+        assert!(!parcial.exists(), "un archivo con hash incorrecto se borra");
+        assert!(!carpeta.join(SLUG).exists());
+    }
+}
+
+/// Revocación en caliente: al aplicar un índice que retira una fuente, las descargas no
+/// terminadas de esa fuente se detienen, conservan sus datos y reciben un motivo.
+#[cfg(test)]
+mod pruebas_revocacion {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+
+    use crate::signing::ClaveDeConfianza;
+
+    /// Índice 1: `orbital-drift` autorizado desde `nebula-tienda`.
+    const INDICE_1: &str = include_str!("../../../../fixtures/indice-prueba.firmado.json");
+    /// Índice 2: revoca `nebula-tienda`, la fuente de `orbital-drift`.
+    const INDICE_2: &str = include_str!("../../../../fixtures/indice-prueba-2.firmado.json");
+    const SLUG: &str = "orbital-drift";
+
+    fn catalogo_desde(sobre: &str) -> Catalogo {
+        let clave = SigningKey::from_bytes(&[7u8; 32]);
+        let claves = vec![ClaveDeConfianza {
+            key_id: "clave-prueba".to_owned(),
+            clave_publica: clave.verifying_key().to_bytes(),
+        }];
+        let mut catalogo = Catalogo::nuevo();
+        catalogo
+            .aplicar(sobre, &claves)
+            .expect("el índice de prueba debe aplicarse");
+        catalogo
+    }
+
+    /// Gestor con `orbital-drift` en cola, con su parcial ya escrito en disco.
+    fn gestor_con_descarga(dir: &Path) -> (Gestor, u64, PathBuf) {
+        let mut gestor = Gestor::nuevo(1).unwrap();
+        gestor.establecer_directorio(dir.to_path_buf());
+        let id = gestor.encolar(&catalogo_desde(INDICE_1), SLUG).unwrap();
+        let parcial = gestor.instantanea(id).unwrap().parcial;
+        std::fs::write(&parcial, b"datos ya descargados").unwrap();
+        (gestor, id, parcial)
+    }
+
+    #[test]
+    fn una_descarga_en_cola_se_pausa_con_motivo_y_conserva_sus_datos() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut gestor, id, parcial) = gestor_con_descarga(dir.path());
+
+        let afectadas = gestor.revisar_autorizaciones(&catalogo_desde(INDICE_2));
+
+        assert_eq!(afectadas, vec![id]);
+        let descarga = gestor.instantanea(id).unwrap();
+        assert_eq!(descarga.estado, Estado::Pausada);
+        assert_eq!(descarga.error.as_deref(), Some(MOTIVO_REVOCADA));
+        assert_eq!(std::fs::read(&parcial).unwrap(), b"datos ya descargados");
+    }
+
+    #[test]
+    fn una_descarga_en_curso_se_pausa_y_no_se_puede_reanudar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut gestor, id, parcial) = gestor_con_descarga(dir.path());
+        gestor.cola.iniciar(id).unwrap();
+
+        let afectadas = gestor.revisar_autorizaciones(&catalogo_desde(INDICE_2));
+
+        assert_eq!(afectadas, vec![id]);
+        assert_eq!(gestor.instantanea(id).unwrap().estado, Estado::Pausada);
+        assert!(parcial.exists());
+        // Reanudar vuelve a comprobar la autorización con el índice nuevo.
+        assert!(gestor.reanudar(&catalogo_desde(INDICE_2), id).is_err());
+    }
+
+    #[test]
+    fn una_descarga_pausada_recibe_el_motivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut gestor, id, _) = gestor_con_descarga(dir.path());
+        gestor.pausar(id).unwrap();
+
+        let afectadas = gestor.revisar_autorizaciones(&catalogo_desde(INDICE_2));
+
+        assert_eq!(afectadas, vec![id]);
+        assert_eq!(
+            gestor.instantanea(id).unwrap().error.as_deref(),
+            Some(MOTIVO_REVOCADA)
+        );
+    }
+
+    #[test]
+    fn si_la_fuente_sigue_autorizada_no_cambia_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut gestor, id, _) = gestor_con_descarga(dir.path());
+
+        let afectadas = gestor.revisar_autorizaciones(&catalogo_desde(INDICE_1));
+
+        assert!(afectadas.is_empty());
+        assert_eq!(gestor.instantanea(id).unwrap().estado, Estado::EnCola);
     }
 }

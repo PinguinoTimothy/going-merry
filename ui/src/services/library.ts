@@ -1,7 +1,29 @@
-import type { InstalledGame, InstallEvent } from "../domain/types";
-import { historial, instalados } from "./mocks/data";
+import { invoke } from "@tauri-apps/api/core";
+import type { InstalledGame, InstallEvent, JuegoInstaladoResumen } from "../domain/types";
+import { historial, instalados, juegos } from "./mocks/data";
 
-/** Servicio de biblioteca local. Datos simulados en esta fase. */
+/**
+ * Servicio de biblioteca local.
+ *
+ * `listarJuegosInstalados` llama al núcleo dentro de la aplicación de escritorio.
+ * El resto de funciones sigue siendo simulado: favoritos, ocultar, versiones y
+ * desinstalar todavía no tienen backend.
+ */
+
+function enTauri(): boolean {
+  return "__TAURI_INTERNALS__" in window;
+}
+
+export async function listarJuegosInstalados(): Promise<JuegoInstaladoResumen[]> {
+  if (enTauri()) {
+    return invoke<JuegoInstaladoResumen[]>("biblioteca_listar");
+  }
+  return instalados.map((i) => ({
+    slug: i.slug,
+    title: juegos.find((j) => j.slug === i.slug)?.title ?? i.slug,
+    installPath: i.installPath,
+  }));
+}
 
 export async function listarInstalados(): Promise<InstalledGame[]> {
   return structuredClone(instalados);

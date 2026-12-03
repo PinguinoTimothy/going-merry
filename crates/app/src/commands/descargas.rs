@@ -47,7 +47,7 @@ fn nombre_estado(estado: Estado) -> &'static str {
 }
 
 impl DescargaVista {
-    fn desde(descarga: &Descarga, catalogo: &Catalogo, velocidad: u64) -> Self {
+    pub(crate) fn desde(descarga: &Descarga, catalogo: &Catalogo, velocidad: u64) -> Self {
         let juego = catalogo
             .indice()
             .and_then(|indice| indice.games.iter().find(|g| g.slug == descarga.slug));
@@ -240,7 +240,7 @@ pub fn arrancar_pendientes(app: &AppHandle) {
     }
 }
 
-fn emitir(app: &AppHandle, vista: DescargaVista) {
+pub(crate) fn emitir(app: &AppHandle, vista: DescargaVista) {
     if let Err(error) = app.emit(EVENTO_CAMBIO, vista) {
         tracing::warn!(error = %error, "no se pudo notificar un cambio de descarga");
     }

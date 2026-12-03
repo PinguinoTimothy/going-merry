@@ -295,6 +295,14 @@ impl Cola {
         Ok(())
     }
 
+    /// Guarda el motivo visible de una descarga pausada (por ejemplo, una revocación).
+    pub fn establecer_motivo(&mut self, id: u64, motivo: &str) -> Result<(), ErrorCola> {
+        let descarga =
+            self.transicion(id, "establecer_motivo", &[Estado::Pausada], Estado::Pausada)?;
+        descarga.error = Some(motivo.to_owned());
+        Ok(())
+    }
+
     pub fn fallar(&mut self, id: u64, mensaje: &str) -> Result<(), ErrorCola> {
         let descarga = self.transicion(id, "fallar", &[Estado::Descargando], Estado::Fallida)?;
         descarga.error = Some(mensaje.to_owned());

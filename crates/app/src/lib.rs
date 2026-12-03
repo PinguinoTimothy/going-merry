@@ -121,6 +121,7 @@ pub fn run() {
             commands::descargas::descargas_reintentar,
             commands::ajustes::ajustes_obtener,
             commands::ajustes::ajustes_cambiar_carpeta_instalacion,
+            commands::biblioteca::biblioteca_listar,
         ])
         .run(tauri::generate_context!())
         .expect("error al arrancar la aplicación Tauri");
