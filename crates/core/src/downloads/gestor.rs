@@ -715,3 +715,76 @@ mod tests {
         assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
     }
 }
+
+#[cfg(test)]
+mod pruebas_instalacion {
+    use super::*;
+    use std::io::Write;
+
+    fn escribir_zip(ruta: &Path, entradas: &[(&str, &[u8])]) {
+        let archivo = std::fs::File::create(ruta).unwrap();
+        let mut zip = zip::ZipWriter::new(archivo);
+        let opciones = zip::write::SimpleFileOptions::default();
+        for (nombre, contenido) in entradas {
+            zip.start_file(*nombre, opciones).unwrap();
+            zip.write_all(contenido).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn completa() -> Result<Resultado, ErrorHttp> {
+        Ok(Resultado::Completa {
+            bytes: 1,
+            etag: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn una_descarga_verificada_se_extrae_en_la_carpeta_de_instalacion() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+        let carpeta = dir.path().join("games");
+
+        let (resultado, instalada) =
+            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta.clone()))
+                .await;
+
+        assert!(instalada);
+        assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
+        assert_eq!(
+            std::fs::read(carpeta.join("ember-chess").join("juego.exe")).unwrap(),
+            b"binario"
+        );
+    }
+
+    #[tokio::test]
+    async fn si_la_carpeta_del_juego_ya_existe_la_descarga_falla_y_conserva_el_archivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+        let carpeta = dir.path().join("games");
+        std::fs::create_dir_all(carpeta.join("ember-chess")).unwrap();
+
+        let (resultado, instalada) =
+            instalar_si_corresponde(completa(), &parcial, "ember-chess", Some(carpeta)).await;
+
+        assert!(!instalada);
+        assert!(matches!(resultado, Err(ErrorHttp::Escritura(_))));
+        assert!(parcial.exists());
+    }
+
+    #[tokio::test]
+    async fn sin_carpeta_de_instalacion_el_archivo_se_queda_sin_instalar() {
+        let dir = tempfile::tempdir().unwrap();
+        let parcial = dir.path().join("ember-chess.parcial");
+        escribir_zip(&parcial, &[("juego.exe", b"binario")]);
+
+        let (resultado, instalada) =
+            instalar_si_corresponde(completa(), &parcial, "ember-chess", None).await;
+
+        assert!(!instalada);
+        assert!(matches!(resultado, Ok(Resultado::Completa { .. })));
+        assert!(parcial.exists());
+    }
+}
