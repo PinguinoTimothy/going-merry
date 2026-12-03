@@ -1,0 +1,13 @@
+# Rust
+/target/
+
+# Frontend
+/ui/node_modules/
+/ui/dist/
+
+# Generado por Tauri
+/crates/app/gen/
+
+# Pruebas y registros locales
+*.log
+/smoke.log
