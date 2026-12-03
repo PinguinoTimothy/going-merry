@@ -10,8 +10,13 @@
 //!   Los magnet links no se aceptan: sus trackers no se pueden comprobar antes de usarlos.
 
 use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
 
-use librqbit::{torrent_from_bytes, SessionOptions};
+use librqbit::api::TorrentIdOrHash;
+use librqbit::{
+    torrent_from_bytes, AddTorrent, AddTorrentOptions, ManagedTorrent, Session, SessionOptions,
+};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -27,6 +32,8 @@ pub enum ErrorTorrent {
     InfohashNoCoincide,
     #[error("el .torrent anuncia un tracker que no figura en el índice: {0}")]
     TrackerNoDeclarado(String),
+    #[error("error de la sesión BitTorrent: {0}")]
+    Sesion(String),
 }
 
 /// Opciones de sesión para el MVP: sin subida, sin trackers globales, sin descubrimiento local.
@@ -37,6 +44,74 @@ pub fn opciones_de_sesion() -> SessionOptions {
         trackers: HashSet::new(),
         ..SessionOptions::default()
     }
+}
+
+/// Crea la sesión de librqbit con las reglas del MVP. Sin persistencia propia de
+/// librqbit: la reanudación la controla la app (ver `docs/authorizations.md`).
+pub async fn crear_sesion(carpeta_salida: &Path) -> Result<Arc<Session>, ErrorTorrent> {
+    Session::new_with_opts(carpeta_salida.to_path_buf(), opciones_de_sesion())
+        .await
+        .map_err(|error| ErrorTorrent::Sesion(error.to_string()))
+}
+
+/// Agrega un `.torrent` ya verificado en pausa, con su carpeta de salida. Si la sesión
+/// ya lo gestiona, devuelve el mismo manejador. No inicia ninguna transferencia.
+pub async fn agregar_pausado(
+    sesion: &Arc<Session>,
+    torrent: Vec<u8>,
+    carpeta_salida: &Path,
+) -> Result<Arc<ManagedTorrent>, ErrorTorrent> {
+    let salida = carpeta_salida.to_str().ok_or_else(|| {
+        ErrorTorrent::Sesion("la carpeta de salida no es texto válido".to_owned())
+    })?;
+    let opciones = AddTorrentOptions {
+        paused: true,
+        // Permite reutilizar los archivos parciales de una reanudación.
+        overwrite: true,
+        output_folder: Some(salida.to_owned()),
+        ..AddTorrentOptions::default()
+    };
+    let respuesta = sesion
+        .add_torrent(AddTorrent::from_bytes(torrent), Some(opciones))
+        .await
+        .map_err(|error| ErrorTorrent::Sesion(error.to_string()))?;
+    respuesta
+        .into_handle()
+        .ok_or_else(|| ErrorTorrent::Sesion("la sesión no devolvió el torrent".to_owned()))
+}
+
+/// Pausa una transferencia. Conserva los datos descargados.
+pub async fn pausar(
+    sesion: &Arc<Session>,
+    torrent: &Arc<ManagedTorrent>,
+) -> Result<(), ErrorTorrent> {
+    sesion
+        .pause(torrent)
+        .await
+        .map_err(|error| ErrorTorrent::Sesion(error.to_string()))
+}
+
+/// Reanuda una transferencia pausada. Quien llama debe haber comprobado la autorización.
+pub async fn reanudar(
+    sesion: &Arc<Session>,
+    torrent: &Arc<ManagedTorrent>,
+) -> Result<(), ErrorTorrent> {
+    sesion
+        .unpause(torrent)
+        .await
+        .map_err(|error| ErrorTorrent::Sesion(error.to_string()))
+}
+
+/// Quita el torrent de la sesión. Con `borrar_archivos`, también borra lo descargado.
+pub async fn cancelar(
+    sesion: &Arc<Session>,
+    torrent: &Arc<ManagedTorrent>,
+    borrar_archivos: bool,
+) -> Result<(), ErrorTorrent> {
+    sesion
+        .delete(TorrentIdOrHash::Hash(torrent.info_hash()), borrar_archivos)
+        .await
+        .map_err(|error| ErrorTorrent::Sesion(error.to_string()))
 }
 
 /// Comprueba un `.torrent` antes de usarlo: su SHA-256, su infohash y que todos sus
@@ -75,6 +150,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use std::net::SocketAddr;
     use std::path::Path;
 
     use librqbit::spawn_utils::BlockingSpawner;
@@ -206,5 +282,225 @@ mod pruebas {
             .map(|url| url.to_string())
             .collect();
         assert_eq!(trackers, HashSet::from([TRACKER.to_owned()]));
+    }
+
+    /// Sesión sin DHT ni escucha, para que las pruebas no salgan a Internet.
+    async fn sesion_de_prueba(dir: &Path) -> Arc<Session> {
+        Session::new_with_opts(
+            dir.join("salida"),
+            SessionOptions {
+                dht: None,
+                listen: None,
+                ..opciones_de_sesion()
+            },
+        )
+        .await
+        .expect("debe crearse la sesión")
+    }
+
+    /// Como `agregar_pausado`, pero con pares iniciales. Solo lo usan las pruebas que
+    /// necesitan un peer conocido; la producción no conoce pares de antemano.
+    async fn agregar_con_pares(
+        sesion: &Arc<Session>,
+        bytes: Vec<u8>,
+        carpeta: &Path,
+        pares: Vec<SocketAddr>,
+    ) -> Arc<ManagedTorrent> {
+        let opciones = AddTorrentOptions {
+            paused: true,
+            overwrite: true,
+            output_folder: Some(carpeta.to_str().unwrap().to_owned()),
+            initial_peers: Some(pares),
+            ..AddTorrentOptions::default()
+        };
+        sesion
+            .add_torrent(AddTorrent::from_bytes(bytes), Some(opciones))
+            .await
+            .expect("debe agregarse")
+            .into_handle()
+            .expect("debe quedar gestionado")
+    }
+
+    /// Peer mínimo de prueba: el otro extremo de una conexión BitTorrent. Anuncia todas
+    /// las piezas y sirve bloques del contenido `relleno`. No es una sesión de librqbit.
+    async fn arrancar_peer(relleno: u8, piezas: usize) -> SocketAddr {
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = escucha.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((conexion, _)) = escucha.accept().await {
+                tokio::spawn(async move {
+                    let _ = servir(conexion, relleno, piezas).await;
+                });
+            }
+        });
+        direccion
+    }
+
+    async fn servir(
+        mut conexion: tokio::net::TcpStream,
+        relleno: u8,
+        piezas: usize,
+    ) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut saludo = [0u8; 68];
+        conexion.read_exact(&mut saludo).await?;
+        let mut respuesta = Vec::with_capacity(68);
+        respuesta.push(19);
+        respuesta.extend_from_slice(b"BitTorrent protocol");
+        respuesta.extend_from_slice(&[0u8; 8]);
+        respuesta.extend_from_slice(&saludo[28..48]);
+        respuesta.extend_from_slice(b"-PRUEBA-000000000000");
+        conexion.write_all(&respuesta).await?;
+
+        // Bitfield con todas las piezas: la primera pieza es el bit más significativo.
+        let mut campos = vec![0u8; piezas.div_ceil(8)];
+        for pieza in 0..piezas {
+            campos[pieza / 8] |= 0x80 >> (pieza % 8);
+        }
+        enviar(&mut conexion, 5, &campos).await?;
+        enviar(&mut conexion, 1, &[]).await?; // unchoke
+
+        loop {
+            let mut longitud = [0u8; 4];
+            conexion.read_exact(&mut longitud).await?;
+            let longitud = u32::from_be_bytes(longitud) as usize;
+            if longitud == 0 {
+                continue; // keep-alive
+            }
+            let mut mensaje = vec![0u8; longitud];
+            conexion.read_exact(&mut mensaje).await?;
+            if mensaje[0] == 6 && mensaje.len() == 13 {
+                // request: pieza, inicio y tamaño del bloque. Se responde con `relleno`.
+                let pieza = &mensaje[1..5];
+                let inicio = &mensaje[5..9];
+                let tamano = u32::from_be_bytes(mensaje[9..13].try_into().unwrap()) as usize;
+                let mut carga = Vec::with_capacity(8 + tamano);
+                carga.extend_from_slice(pieza);
+                carga.extend_from_slice(inicio);
+                carga.extend(std::iter::repeat_n(relleno, tamano));
+                enviar(&mut conexion, 7, &carga).await?;
+            }
+        }
+    }
+
+    async fn enviar(
+        conexion: &mut tokio::net::TcpStream,
+        id: u8,
+        carga: &[u8],
+    ) -> std::io::Result<()> {
+        use tokio::io::AsyncWriteExt;
+
+        let longitud = u32::try_from(carga.len() + 1).unwrap();
+        conexion.write_all(&longitud.to_be_bytes()).await?;
+        conexion.write_all(&[id]).await?;
+        conexion.write_all(carga).await
+    }
+
+    #[tokio::test]
+    async fn una_descarga_completa_desde_un_peer_sin_subida() {
+        let dir = tempfile::tempdir().unwrap();
+        let origen = dir.path().join("juego.bin");
+        std::fs::write(&origen, vec![7u8; 64 * 1024]).unwrap();
+        let resultado = create_torrent(
+            &origen,
+            CreateTorrentOptions {
+                name: Some("juego"),
+                trackers: Vec::new(),
+                piece_length: None,
+            },
+            &BlockingSpawner::new(4),
+        )
+        .await
+        .expect("debe crearse el torrent");
+        let bytes = resultado.as_bytes().expect("debe serializarse").to_vec();
+        let piezas = torrent_from_bytes(&bytes)
+            .unwrap()
+            .info
+            .data
+            .pieces
+            .as_ref()
+            .len()
+            / 20;
+        let peer = arrancar_peer(7, piezas).await;
+
+        let sesion = sesion_de_prueba(dir.path()).await;
+        let salida = dir.path().join("descargado");
+        let torrent = agregar_con_pares(&sesion, bytes, &salida, vec![peer]).await;
+        reanudar(&sesion, &torrent).await.expect("debe reanudarse");
+
+        let plazo = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            loop {
+                let estado = torrent.stats();
+                assert!(
+                    estado.error.is_none(),
+                    "error de la transferencia: {:?}",
+                    estado.error
+                );
+                if estado.finished {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await;
+
+        assert!(plazo.is_ok(), "la descarga no terminó en 60 s");
+        assert_eq!(
+            std::fs::read(salida.join("juego")).unwrap(),
+            vec![7u8; 64 * 1024]
+        );
+        assert_eq!(
+            torrent.stats().uploaded_bytes,
+            0,
+            "la sesión no debe subir nada"
+        );
+    }
+
+    #[tokio::test]
+    async fn agregar_pausado_deja_el_torrent_en_pausa() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bytes, _) = crear_torrent(dir.path()).await;
+        let sesion = sesion_de_prueba(dir.path()).await;
+
+        let torrent = agregar_pausado(&sesion, bytes, &dir.path().join("juego"))
+            .await
+            .expect("debe agregarse");
+
+        assert!(torrent.is_paused());
+    }
+
+    #[tokio::test]
+    async fn reanudar_y_pausar_cambian_el_estado() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bytes, _) = crear_torrent(dir.path()).await;
+        let sesion = sesion_de_prueba(dir.path()).await;
+        let torrent = agregar_pausado(&sesion, bytes, &dir.path().join("juego"))
+            .await
+            .expect("debe agregarse");
+
+        reanudar(&sesion, &torrent).await.expect("debe reanudarse");
+        assert!(!torrent.is_paused());
+
+        pausar(&sesion, &torrent).await.expect("debe pausarse");
+        assert!(torrent.is_paused());
+    }
+
+    #[tokio::test]
+    async fn cancelar_quita_el_torrent_de_la_sesion() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bytes, _) = crear_torrent(dir.path()).await;
+        let sesion = sesion_de_prueba(dir.path()).await;
+        let torrent = agregar_pausado(&sesion, bytes, &dir.path().join("juego"))
+            .await
+            .expect("debe agregarse");
+
+        cancelar(&sesion, &torrent, false)
+            .await
+            .expect("debe cancelarse");
+
+        assert!(sesion
+            .get(TorrentIdOrHash::Hash(torrent.info_hash()))
+            .is_none());
     }
 }
