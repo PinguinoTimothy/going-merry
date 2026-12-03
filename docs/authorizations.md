@@ -117,5 +117,7 @@ ofrece la opción correspondiente y lo indica en pantalla.
     que se puede escribir en ella. Si no se puede, no la guarda y muestra el
     motivo.
 
-  Hasta que estos puntos estén implementados, la ficha y los ajustes no
-  muestran ningún campo editable.
+  Estado: el núcleo y los comandos de ajustes ya aplican estas reglas, y la
+  pantalla de ajustes permite cambiar la carpeta dentro de la aplicación de
+  escritorio. El instalador todavía no usa esta carpeta, y la ficha del juego
+  no muestra ningún campo editable.

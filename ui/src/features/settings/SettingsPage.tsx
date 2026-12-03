@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { EstadoMensaje } from "../../components/EstadoMensaje";
 import { formatBytes, formatFechaHora } from "../../components/formato";
 import type { Theme } from "../../domain/types";
 import { ping, type PingResponse } from "../../services/core";
 import { listarErrores } from "../../services/notifications";
 import { listarInstalados } from "../../services/library";
+import {
+  cambiarCarpetaInstalacion,
+  obtenerCarpetaInstalacion,
+  puedeElegirCarpetaInstalacion,
+} from "../../services/settings";
 import { useCargar } from "../../hooks/useCargar";
 import { useAjustes } from "../../store/settings";
 
@@ -27,6 +32,72 @@ function EstadoNucleo() {
   if (resultado === undefined) return <p role="status">Comprobando…</p>;
   if (typeof resultado === "string") return <p role="alert">Sin respuesta: {resultado}</p>;
   return <p>Núcleo activo (v{resultado.core_version}).</p>;
+}
+
+/** Carpeta donde se instalan los juegos. Solo se guarda si el núcleo la acepta. */
+function CarpetaDeInstalacion() {
+  const carpeta = useCargar(obtenerCarpetaInstalacion);
+  const [borrador, setBorrador] = useState("");
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [guardando, setGuardando] = useState(false);
+  const editable = puedeElegirCarpetaInstalacion();
+  const rutaActual = carpeta.datos?.ruta;
+
+  useEffect(() => {
+    if (rutaActual) setBorrador(rutaActual);
+  }, [rutaActual]);
+
+  async function guardar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    const ruta = borrador.trim();
+    if (!ruta) {
+      setError("escribe una ruta completa, por ejemplo C:\\Juegos.");
+      return;
+    }
+    setGuardando(true);
+    setError(undefined);
+    try {
+      await cambiarCarpetaInstalacion(ruta);
+      carpeta.recargar();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  if (carpeta.cargando) return <p role="status">Cargando carpeta de instalación…</p>;
+  if (carpeta.error) return <p role="alert">No se pudo leer la carpeta de instalación: {carpeta.error}</p>;
+  const datos = carpeta.datos;
+  if (!datos) return null;
+
+  return (
+    <div>
+      <p>
+        Directorio de instalación{datos.elegida ? "" : " (por defecto)"}:{" "}
+        <strong>{datos.ruta ?? "no disponible"}</strong>
+      </p>
+      {editable ? (
+        <form onSubmit={(e) => void guardar(e)}>
+          <label>
+            Carpeta de instalación
+            <input
+              type="text"
+              value={borrador}
+              disabled={guardando}
+              onChange={(e) => setBorrador(e.target.value)}
+            />
+          </label>{" "}
+          <button type="submit" disabled={guardando}>
+            {guardando ? "Comprobando…" : "Guardar carpeta"}
+          </button>
+        </form>
+      ) : (
+        <p className="texto-secundario">Solo se puede cambiar desde la aplicación de escritorio.</p>
+      )}
+      {error && <p role="alert">No se ha guardado: {error}</p>}
+    </div>
+  );
 }
 
 export function SettingsPage() {
@@ -59,10 +130,7 @@ export function SettingsPage() {
           Idioma: <strong>Español</strong>
           <span className="texto-secundario"> (el inglés llegará con la localización de la interfaz)</span>
         </p>
-        <p>
-          Directorio de instalación:{" "}
-          <span className="texto-secundario">todavía no se puede elegir desde la aplicación.</span>
-        </p>
+        <CarpetaDeInstalacion />
       </section>
 
       <section aria-labelledby="ajustes-descargas">

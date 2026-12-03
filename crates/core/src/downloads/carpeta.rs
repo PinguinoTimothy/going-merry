@@ -39,9 +39,19 @@ pub fn carpeta_efectiva(elegida: Option<PathBuf>, por_defecto: Option<PathBuf>) 
 
 /// Crea la carpeta si falta y comprueba que se puede escribir en ella.
 ///
+/// Solo acepta rutas absolutas. Una ruta vacía o relativa haría que el
+/// archivo de prueba se escribiera en el directorio actual.
 /// Escribe y borra un archivo de prueba. No deja nada en la carpeta si
 /// tiene éxito.
 pub fn comprobar_carpeta(ruta: &Path) -> Result<(), ErrorCarpeta> {
+    if ruta.as_os_str().is_empty() {
+        return Err(ErrorCarpeta::NoSeCrea("la ruta está vacía".to_string()));
+    }
+    if !ruta.is_absolute() {
+        return Err(ErrorCarpeta::NoSeCrea(
+            "la ruta debe ser absoluta, por ejemplo C:\\Juegos".to_string(),
+        ));
+    }
     std::fs::create_dir_all(ruta).map_err(|e| ErrorCarpeta::NoSeCrea(e.to_string()))?;
 
     let prueba = ruta.join(ARCHIVO_PRUEBA);
@@ -90,6 +100,19 @@ mod tests {
 
         assert!(ruta.is_dir());
         assert!(!ruta.join(ARCHIVO_PRUEBA).exists());
+    }
+
+    #[test]
+    fn una_ruta_vacia_o_relativa_se_rechaza_sin_tocar_el_disco() {
+        assert!(matches!(
+            comprobar_carpeta(Path::new("")),
+            Err(ErrorCarpeta::NoSeCrea(_))
+        ));
+        assert!(matches!(
+            comprobar_carpeta(Path::new("juegos-relativos")),
+            Err(ErrorCarpeta::NoSeCrea(_))
+        ));
+        assert!(!Path::new("juegos-relativos").exists());
     }
 
     #[test]
