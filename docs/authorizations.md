@@ -80,6 +80,11 @@ La revocación se publica como un índice nuevo con más secuencia. Al aplicarse
 La decisión de desinstalar corresponde siempre al usuario. Esto debe quedar
 reflejado en los términos de uso.
 
+Decisión sobre transferencias ya terminadas: si una descarga ha recibido todos
+sus bytes antes de que llegue la revocación, se verifica con su SHA-256 y se
+instala. La autorización se comprobó al empezar y el archivo es el publicado. La
+revocación detiene lo que aún no ha llegado; no borra ni descarta lo ya recibido.
+
 La revocación se aplica en la misma transacción en memoria que el índice
 nuevo. No hay estados intermedios, y no hace falta reiniciar la aplicación.
 El launcher comprueba el índice al arrancar y de forma periódica. Mientras

@@ -303,6 +303,77 @@ mod tests {
         assert!(!juegos.join(".ember-chess.instalando").exists());
     }
 
+    /// Zip con entradas arbitrarias: (nombre, contenido, permisos unix opcionales).
+    fn zip_con(ruta: &Path, entradas: &[(&str, &[u8], Option<u32>)]) {
+        use std::io::Write;
+        let archivo = fs::File::create(ruta).unwrap();
+        let mut zip = zip::ZipWriter::new(archivo);
+        for (nombre, contenido, modo) in entradas {
+            let mut opciones = zip::write::SimpleFileOptions::default();
+            if let Some(modo) = modo {
+                opciones = opciones.unix_permissions(*modo);
+            }
+            zip.start_file(*nombre, opciones).unwrap();
+            zip.write_all(contenido).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// Prepara un directorio con el zip, la carpeta de juegos y un «fuera» donde nunca debe escribirse.
+    fn escenario(entradas: &[(&str, &[u8], Option<u32>)]) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let archivo = dir.path().join("malicioso.zip");
+        zip_con(&archivo, entradas);
+        let juegos = dir.path().join("juegos");
+        fs::create_dir_all(&juegos).unwrap();
+        (dir, archivo, juegos)
+    }
+
+    #[test]
+    fn un_zip_con_salida_de_la_carpeta_no_escribe_fuera_ni_deja_restos() {
+        // La primera entrada es válida: debe desaparecer junto con todo lo extraído antes del fallo.
+        let (dir, archivo, juegos) = escenario(&[
+            ("bin/juego.exe", b"valido", None),
+            ("../escapado.txt", b"fuera", None),
+        ]);
+
+        let error = instalar(&archivo, &juegos, "ember-chess").unwrap_err();
+
+        assert!(matches!(error, ErrorInstalacion::RutaNoPermitida(_)));
+        assert!(!dir.path().join("escapado.txt").exists(), "no debe escribir fuera");
+        assert!(!juegos.join("ember-chess").exists());
+        assert!(!juegos.join(".ember-chess.instalando").exists());
+    }
+
+    #[test]
+    fn un_zip_con_ruta_absoluta_o_de_unidad_se_rechaza() {
+        for nombre in ["/etc/pasada.txt", "C:/Windows/pasada.txt", "a/../../pasada.txt"] {
+            let (dir, archivo, juegos) = escenario(&[(nombre, b"x", None)]);
+
+            let error = instalar(&archivo, &juegos, "ember-chess").unwrap_err();
+
+            assert!(matches!(error, ErrorInstalacion::RutaNoPermitida(_)), "{nombre}");
+            assert!(!juegos.join("ember-chess").exists(), "{nombre}");
+            assert!(!dir.path().join("pasada.txt").exists(), "{nombre}");
+        }
+    }
+
+    #[test]
+    fn un_zip_con_enlace_simbolico_se_rechaza_sin_crear_nada() {
+        // 0o120777 marca un enlace simbólico en los permisos unix del zip.
+        let (dir, archivo, juegos) = escenario(&[
+            ("bin/juego.exe", b"valido", None),
+            ("enlace", b"/etc/passwd", Some(0o120777)),
+        ]);
+
+        let error = instalar(&archivo, &juegos, "ember-chess").unwrap_err();
+
+        assert!(matches!(error, ErrorInstalacion::EnlaceSimbolico(_)));
+        assert!(!juegos.join("ember-chess").exists());
+        assert!(!juegos.join(".ember-chess.instalando").exists());
+        assert!(!dir.path().join("enlace").exists());
+    }
+
     #[test]
     fn desinstalar_un_juego_que_no_existe_da_error() {
         let dir = tempfile::tempdir().unwrap();

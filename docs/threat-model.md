@@ -177,9 +177,13 @@ fuente no declaró.
   detiene la cola y conserva los bytes parciales (pruebas
   `una_fuente_revocada_detiene_la_cola_y_conserva_los_bytes` y
   `reanudar_una_descarga_de_fuente_revocada_se_rechaza`).
-- **Pendiente:** la aplicación no llama todavía a `catalogo_aplicar` cuando
-  llega un índice nuevo, así que la revocación no se aplica en caliente desde
-  la app.
+- **Implementada:** `catalogo_aplicar` revisa las descargas no terminadas al
+  aplicar un índice nuevo: las pausa con motivo y conserva sus datos
+  (`Gestor::revisar_autorizaciones`, pruebas en `gestor.rs`,
+  `pruebas_revocacion`).
+- **Pendiente:** nada obtiene índices nuevos todavía. La comprobación periódica
+  del catálogo no existe, así que la revocación solo llega si alguien llama al
+  comando.
 
 ### T13. Datos simulados que parecen reales
 

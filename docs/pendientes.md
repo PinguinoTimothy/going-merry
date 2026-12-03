@@ -49,13 +49,18 @@ Por prioridad aproximada:
    Cancelar para la extracción y deshace la instalación. Decisión en
    `docs/authorizations.md`, sección 8. Pruebas en `instalacion.rs` y `gestor.rs`.
    No se ha compilado en el entorno de la sesión.
-3. **Prueba de extremo a extremo de la descarga HTTP.** `ejecutar` exige una
-   URL https autorizada, y el servidor de pruebas es http local. Hace falta una
-   forma de inyectar el transporte o de autorizar `127.0.0.1` solo en pruebas.
-4. **Zip malicioso completo.** Solo se prueba la validación de rutas, no un zip
-   real que intente escribir fuera de la carpeta.
-5. **Revocación en caliente.** `catalogo_aplicar` existe, pero nada lo llama
-   (ver `CLAUDE.md`, «Trampas conocidas»).
+3. **Prueba de extremo a extremo de la descarga HTTP (resuelto en código, sin
+   verificar en CI).** `pruebas_ejecucion_completa` en `gestor.rs` encola con el
+   catálogo firmado de prueba, transfiere desde `127.0.0.1` y verifica, extrae e
+   instala. La política local la pone la prueba en el `Arranque`; producción no
+   cambia.
+4. **Zip malicioso completo (resuelto en código, sin verificar en CI).** Pruebas
+   en `instalacion.rs` con zips reales: salida de la carpeta tras una entrada
+   válida, rutas absolutas y de unidad, y enlaces simbólicos. Comprueban que no
+   se escribe fuera y que no queda ningún resto.
+5. **Revocación en caliente (parcial).** `catalogo_aplicar` ya aplica la revisión
+   de descargas (pausa con motivo, conserva datos). Falta la fuente de índices
+   nuevos: la comprobación periódica no existe todavía. Sin verificar en CI.
 6. **Servicios simulados restantes.** Catálogo, notificaciones, biblioteca y
    ajustes distintos de la carpeta de instalación siguen en `ui/src/services/`
    con datos simulados.
