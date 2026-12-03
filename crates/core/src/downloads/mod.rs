@@ -1,6 +1,7 @@
 //! Descargas: cola de estados, transporte HTTP reanudable y gestor que une ambos.
 
 pub mod cola;
+pub mod espacio;
 pub mod gestor;
 pub mod http;
 pub mod instalacion;

@@ -76,7 +76,9 @@ mod tests {
     #[test]
     fn el_calculo_por_bloques_coincide_con_el_de_todo_el_archivo() {
         // Más de un bloque y un resto que no es múltiplo del tamaño de bloque.
-        let contenido: Vec<u8> = (0..(3 * TAMANO_BLOQUE + 17)).map(|i| (i % 251) as u8).collect();
+        let contenido: Vec<u8> = (0..(3 * TAMANO_BLOQUE + 17))
+            .map(|i| (i % 251) as u8)
+            .collect();
         let dir = tempfile::tempdir().unwrap();
         let ruta = dir.path().join("grande.bin");
         std::fs::write(&ruta, &contenido).unwrap();

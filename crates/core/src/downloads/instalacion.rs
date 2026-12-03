@@ -118,7 +118,11 @@ pub fn extraer_zip(archivo: &Path, destino: &Path) -> Result<(), ErrorInstalacio
 
 /// Instala un juego en `carpeta_juegos/<slug>`. Solo aparece con su nombre final
 /// cuando la extracción ha terminado. Si falla, no queda nada a medias.
-pub fn instalar(archivo: &Path, carpeta_juegos: &Path, slug: &str) -> Result<PathBuf, ErrorInstalacion> {
+pub fn instalar(
+    archivo: &Path,
+    carpeta_juegos: &Path,
+    slug: &str,
+) -> Result<PathBuf, ErrorInstalacion> {
     validar_nombre(slug)?;
     let definitiva = carpeta_juegos.join(slug);
     if definitiva.exists() {
