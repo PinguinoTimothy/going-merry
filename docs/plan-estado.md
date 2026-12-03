@@ -107,23 +107,27 @@ pantallas, fases, dependencias, MVP, riesgos e implementación. No está en el r
 - Interfaz: `tsc` sin errores, `vitest` (49 pruebas) y build correctos.
 - Núcleo y app: las pruebas anteriores a la sesión del 3 de diciembre pasaron en CI.
 
-### Pendiente de verificar (escrito sin compilar)
-Estas pruebas se añadieron sin ejecutarse en Rust. Hay que correr `cargo test --workspace` y
-`cargo clippy` antes de darlas por buenas:
-- `biblioteca::*` (4 pruebas).
-- `instalacion::cancelar_en_cualquier_punto_no_deja_nada_instalado`, y las pruebas de zip
-  malicioso (`un_zip_con_salida_de_la_carpeta...`, `un_zip_con_ruta_absoluta...`,
-  `un_zip_con_enlace_simbolico...`).
-- `gestor::cancelar_antes_de_extraer_no_instala_y_termina_interrumpida`.
-- `gestor::pruebas_ejecucion_completa` (2 pruebas: transferencia completa y hash incorrecto).
-- `gestor::pruebas_revocacion` (4 pruebas).
+### Verificado en local con compilación real
+Toolchain: `rustc 1.100.1` (conda-forge). CI usa 1.92, así que el CI sigue siendo la
+referencia final. Lo siguiente pasó localmente:
+- `cargo test -p launcher-core`: 65 unitarias, 17 de catálogo, 12 de descargas y 16 de gestor.
+- `cargo test -p launcher-app`: 4 pruebas. `cargo test -p catalog-tools`: sin errores.
+- `cargo clippy -D warnings` en `launcher-core`, `launcher-app` y `catalog-tools`: sin avisos.
+- `cargo fmt --all -- --check`: correcto.
 
-Estas pruebas dependen de detalles que podrían fallar al compilar: el número de consultas
-internas de la prueba de cancelación en tres puntos, y el fixture `indice-prueba.firmado.json`
-en la prueba de extremo a extremo.
+Al compilar aparecieron dos fallos en el código escrito sin compilar. Se corrigieron:
+- La prueba del enlace simbólico no detectaba nada: `zip::unix_permissions` descarta los bits
+  de tipo. Ahora usa `add_symlink`.
+- Una constante de prueba sin usar bloqueaba `clippy`.
+
+Pruebas añadidas en esta sesión y verificadas en local: `biblioteca::*`, las pruebas de
+cancelación y zip malicioso de `instalacion`, `cancelar_antes_de_extraer...`,
+`pruebas_ejecucion_completa` (2) y `pruebas_revocacion` (4).
+
+Pendiente: ejecutar el CI sobre la rama, porque la verificación local usa un toolchain distinto.
 
 ### No hecho (en este orden de prioridad)
-1. **Verificar en CI** los cambios de la sección anterior, y corregir lo que falle.
+1. **Verificar en CI** la rama `biblioteca-instalados` (ya compilada y probada en local).
 2. **Spike de BitTorrent con librqbit** (ahora obligatorio en el MVP): verificar la API exacta
    de la versión antes de escribir código, validar compilación en Windows MSVC y Linux,
    desactivar la subida, usar solo trackers del torrent firmado, reanudar tras reinicio y

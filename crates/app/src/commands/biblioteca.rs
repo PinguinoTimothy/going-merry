@@ -36,11 +36,10 @@ pub fn biblioteca_listar(estado: State<'_, EstadoApp>) -> Result<Vec<JuegoInstal
         .map_err(|_| MENSAJE_CATALOGO.to_owned())?;
     let gestor = bloquear(&estado.descargas);
 
-    let juegos = biblioteca::juegos_instalados(
-        gestor.descargas(),
-        gestor.carpeta_instalacion(),
-        |slug| titulo_en_catalogo(&catalogo, slug),
-    );
+    let juegos =
+        biblioteca::juegos_instalados(gestor.descargas(), gestor.carpeta_instalacion(), |slug| {
+            titulo_en_catalogo(&catalogo, slug)
+        });
     Ok(juegos
         .into_iter()
         .map(|juego| JuegoInstaladoVista {

@@ -44,23 +44,23 @@ Por prioridad aproximada:
    la carpeta de instalación, y el comando `biblioteca_listar` la expone. La
    pantalla solo muestra título y carpeta. Siguen simulados favoritos, ocultar,
    versiones, tamaño y desinstalar: no tienen backend ni campos en SQLite.
-   Verificado solo por lectura del código Rust; falta `cargo test` en CI.
+   Compilado y probado en local; falta el CI.
 2. **Cancelar durante la extracción (resuelto en código, sin verificar en CI).**
    Cancelar para la extracción y deshace la instalación. Decisión en
    `docs/authorizations.md`, sección 8. Pruebas en `instalacion.rs` y `gestor.rs`.
-   No se ha compilado en el entorno de la sesión.
+   Compilado y probado en local; falta el CI.
 3. **Prueba de extremo a extremo de la descarga HTTP (resuelto en código, sin
    verificar en CI).** `pruebas_ejecucion_completa` en `gestor.rs` encola con el
    catálogo firmado de prueba, transfiere desde `127.0.0.1` y verifica, extrae e
    instala. La política local la pone la prueba en el `Arranque`; producción no
-   cambia.
+   cambia. Probado en local.
 4. **Zip malicioso completo (resuelto en código, sin verificar en CI).** Pruebas
    en `instalacion.rs` con zips reales: salida de la carpeta tras una entrada
    válida, rutas absolutas y de unidad, y enlaces simbólicos. Comprueban que no
-   se escribe fuera y que no queda ningún resto.
+   se escribe fuera y que no queda ningún resto. Probado en local.
 5. **Revocación en caliente (parcial).** `catalogo_aplicar` ya aplica la revisión
    de descargas (pausa con motivo, conserva datos). Falta la fuente de índices
-   nuevos: la comprobación periódica no existe todavía. Sin verificar en CI.
+   nuevos: la comprobación periódica no existe todavía. Probado en local; falta el CI.
 6. **Servicios simulados restantes.** Catálogo, notificaciones, biblioteca y
    ajustes distintos de la carpeta de instalación siguen en `ui/src/services/`
    con datos simulados.

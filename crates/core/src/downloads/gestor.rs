@@ -219,7 +219,12 @@ impl Gestor {
             .cola
             .descargas()
             .iter()
-            .filter(|d| matches!(d.estado, Estado::EnCola | Estado::Descargando | Estado::Pausada))
+            .filter(|d| {
+                matches!(
+                    d.estado,
+                    Estado::EnCola | Estado::Descargando | Estado::Pausada
+                )
+            })
             .map(|d| (d.id, d.slug.clone(), d.fuente.clone(), d.estado))
             .collect();
 
@@ -910,7 +915,6 @@ mod pruebas_ejecucion_completa {
 
     const INDICE_FIRMADO: &str = include_str!("../../../../fixtures/indice-prueba.firmado.json");
     const SLUG: &str = "ember-chess";
-    const FUENTE: &str = "brasa-servidor";
 
     fn catalogo_firmado() -> Catalogo {
         let clave = SigningKey::from_bytes(&[7u8; 32]);
@@ -1054,7 +1058,9 @@ mod pruebas_revocacion {
             clave_publica: clave.verifying_key().to_bytes(),
         }];
         let mut catalogo = Catalogo::nuevo();
-        catalogo.aplicar(sobre, &claves).expect("el índice de prueba debe aplicarse");
+        catalogo
+            .aplicar(sobre, &claves)
+            .expect("el índice de prueba debe aplicarse");
         catalogo
     }
 
